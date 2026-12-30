@@ -66,3 +66,7 @@ With a real login, check these in order.
 claude plugin test
 claude plugin validate .
 ```
+
+## License
+
+[MIT](LICENSE)
