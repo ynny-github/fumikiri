@@ -36,23 +36,30 @@ describe('decide', () => {
   })
 })
 
-test('newest keeps the later reading for each window', () => {
+test('newest keeps the later reading for each window, and the second of two at the same time', () => {
   const a = { five_hour: reading(50, 100, 10), seven_day: reading(20, 500, 30) }
   const b = { five_hour: reading(60, 100, 20), seven_day: reading(10, 500, 20) }
   expect(newest(a, b)).toEqual({ five_hour: b.five_hour, seven_day: a.seven_day })
+  expect(newest({ five_hour: reading(50, 100, 10) }, { five_hour: reading(100, 100, 10) })).toEqual({ five_hour: reading(100, 100, 10) })
 })
 
 describe('relax and release', () => {
   const readings = { five_hour: reading(92, 100), seven_day: reading(40, 500) }
   test('relaxing lasts until each window resets', () => {
-    const o = relax(noOverride, limits, readings, 95, 0)
+    const o = relax(limits, readings, 95, 0)
     expect(effectiveLimits(limits, o)).toEqual({ five_hour: 95, seven_day: 95 })
     expect(effectiveLimits(limits, refresh(o, readings, 100))).toEqual({ five_hour: 80, seven_day: 95 })
     expect(effectiveLimits(limits, refresh(o, readings, 500))).toEqual(limits)
   })
   test('relaxing before a reading arrives still ends at the reset', () => {
-    const o = refresh(relax(noOverride, limits, {}, 95, 0), readings, 10)
+    const o = refresh(relax(limits, {}, 95, 0), readings, 10)
     expect(effectiveLimits(limits, refresh(o, {}, 100))).toEqual({ five_hour: 80, seven_day: 95 })
+  })
+  test('the last of relax and release wins', () => {
+    const released = release(noOverride, readings, ['five_hour'], 0)
+    expect(effectiveLimits(limits, relax(limits, readings, 95, 0))).toEqual({ five_hour: 95, seven_day: 95 })
+    const relaxed = relax(limits, readings, 95, 0)
+    expect(effectiveLimits(limits, release(relaxed, readings, ['five_hour'], 0))).toEqual({ seven_day: 95 })
   })
   test('only a released window loses its threshold until the reset', () => {
     const o = release(noOverride, readings, ['five_hour'], 0)

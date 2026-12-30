@@ -1,4 +1,5 @@
 // Relaxed and released thresholds for one session. They end when the window resets.
+// The last command wins: relaxing ends every release, and releasing a window overrides its relaxed threshold.
 
 import type { Limits, Readings } from './decide.ts'
 
@@ -13,10 +14,10 @@ export type Override = {
 
 export const noOverride: Override = { relaxed: {}, released: {} }
 
-export function relax(o: Override, limits: Limits, readings: Readings, percent: number, now: number): Override {
+export function relax(limits: Limits, readings: Readings, percent: number, now: number): Override {
   const relaxed: Record<string, Relaxed> = {}
   for (const name of Object.keys(limits)) relaxed[name] = { percent, until: liveReset(readings, name, now) }
-  return { ...o, relaxed }
+  return { relaxed, released: {} }
 }
 
 export function release(o: Override, readings: Readings, names: string[], now: number): Override {
