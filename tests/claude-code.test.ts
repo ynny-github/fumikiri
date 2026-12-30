@@ -1,5 +1,6 @@
 import type { On, SessionRateLimit } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
+import { STOP, STOPPED, WAIT } from '../claude-code/text.ts'
 
 const T0 = Date.UTC(2027, 0, 1)
 /** 枠が戻るまでの時間。待ちを本当に回すので、短くしてある。 */
@@ -57,9 +58,24 @@ function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai') 
 
 type Steps = { turn: { step: (e: never) => AsyncIterator<unknown> } }
 
-async function request($: unknown): Promise<void> {
-  const stream = ($ as Steps).turn.step({ turnId: 't', index: 0, model: 'claude-test', messageCount: 1 } as never)
-  while ((await stream.next()).done !== true);
+async function request($: unknown, extra: { agentId?: string } = {}): Promise<{ answer: string }> {
+  const stream = ($ as Steps).turn.step({ turnId: 't', index: 0, model: 'claude-test', messageCount: 1, ...extra } as never)
+  for (;;) {
+    const { done, value } = await stream.next()
+    if (done === true) return value as { answer: string }
+  }
+}
+
+/** 画面の質問に答える人の代わり。undefined なら答えない。聞かれた質問を返す。 */
+function person(on: On, answer: string | undefined): string[] {
+  const questions: string[] = []
+  on('tool.call', { tool: 'AskUserQuestion' }, async (_$, e) => {
+    const question = e.questions[0]!.question
+    questions.push(question)
+    if (answer === undefined) await new Promise(() => {})
+    return { result: { answers: { [question]: answer } } } as never
+  })
+  return questions
 }
 
 const command = (args: string, kind: 'composer' | 'sdk' | 'scheduled-trigger' | 'peer') => ({
@@ -98,6 +114,36 @@ describe('待機', () => {
     await request($)
     await $.session.compact({ trigger: 'auto', messages })
     expect(compactedAt >= SPAN).toBe(true)
+  })
+
+  test('止めることを選ぶと、送らずに返す。次に頼むとまた聞く', async ($, on) => {
+    const w = world(on, [[limit('five_hour', 92, T0 + SPAN)]])
+    const questions = person(on, STOP)
+    await request($)
+    expect((await request($)).answer).toBe(STOPPED)
+    expect((await request($)).answer).toBe(STOPPED)
+    expect(w.sent.length).toBe(1)
+    expect(questions.length).toBe(2)
+  })
+
+  for (const answer of [WAIT, 'あとで決める', undefined]) {
+    test(`質問に「${answer ?? '（答えない）'}」なら、枠が戻ると続く`, async ($, on) => {
+      const w = world(on, [[limit('five_hour', 92, T0 + SPAN)]])
+      const questions = person(on, answer)
+      await request($)
+      await request($)
+      expect(w.sent[1]! >= SPAN).toBe(true)
+      expect(questions.length).toBe(1)
+    })
+  }
+
+  test('サブエージェントには聞かずに待たせる', async ($, on) => {
+    const w = world(on, [[limit('five_hour', 92, T0 + SPAN)]])
+    const questions = person(on, STOP)
+    await request($)
+    await request($, { agentId: 'a1' })
+    expect(w.sent[1]! >= SPAN).toBe(true)
+    expect(questions.length).toBe(0)
   })
 
   test('閾値は設定で変えられる', { options: { fiveHourLimit: 95 } }, async ($, on) => {

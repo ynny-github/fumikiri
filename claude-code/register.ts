@@ -3,7 +3,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { decide, newest, type Decision, type Limits, type Reading, type Readings } from '../core/decide.ts'
 import { effectiveLimits, noOverride, refresh, relax, release, type Override } from '../core/override.ts'
-import { usageText, waitText } from './text.ts'
+import { STOP, STOPPED, WAIT, askText, usageText, waitText } from './text.ts'
 
 const STORE_KEY = 'readings'
 
@@ -129,8 +129,20 @@ function show($: EngineInterface, text: string): void {
   $.ui.status(text)
 }
 
-async function waitForQuota($: EngineInterface, signal: AbortSignal): Promise<void> {
+/** 待つか止めるかを画面で聞く。答える人がいないときと、選ばれなかったときは待つ。 */
+async function askToStop($: EngineInterface, question: string): Promise<boolean> {
+  try {
+    return (await $.ui.ask(question, { header: '利用枠', options: [WAIT, STOP] })) === STOP
+  } catch {
+    return false
+  }
+}
+
+/** 枠が戻るまで待つ。待たずに止めることを人が選んだら 'stop' を返す。 */
+async function waitForQuota($: EngineInterface, signal: AbortSignal, canAsk: boolean): Promise<'go' | 'stop'> {
   const start = await $.clock.now()
+  let asked = false
+  let stop = false
   signal.addEventListener('abort', wakeAll, { once: true })
   for (;;) {
     await loadShared($)
@@ -139,12 +151,21 @@ async function waitForQuota($: EngineInterface, signal: AbortSignal): Promise<vo
     if (decision.kind === 'pass') {
       // 同時に待っているリクエストが続けて通らないように、次の確かめ直しを先へ送る。
       if (decision.reason === 'recheck') missingSince = now
-      return
+      return 'go'
     }
-    if (await isExempt($)) return
+    if (await isExempt($)) return 'go'
     show($, waitText(decision))
-    await sleep($, Math.max(100, Math.min(pollMs(now - start), decision.until - now)))
-    if (signal.aborted) return
+    if (canAsk && !asked) {
+      asked = true
+      // 答えを待たずに先へ進み、枠が戻ったら質問が残っていても続ける。
+      void askToStop($, askText(decision)).then(chosen => {
+        stop = chosen
+        if (chosen) wakeAll()
+      })
+    }
+    if (!stop) await sleep($, Math.max(100, Math.min(pollMs(now - start), decision.until - now)))
+    if (signal.aborted) return 'go'
+    if (stop) return 'stop'
   }
 }
 
@@ -203,7 +224,12 @@ export const register: Register = (on, options) => {
   })
 
   on('turn.step', async function* ($, e, next) {
-    await waitForQuota($, next.signal)
+    // サブエージェントは、止めても親の作業が続くので聞かない。
+    if ((await waitForQuota($, next.signal, e.agentId === undefined)) === 'stop') {
+      show($, usageText(readings, effectiveLimits(limits, override), await $.clock.now()))
+      yield { kind: 'text', index: 0, text: STOPPED }
+      return { turnId: e.turnId, index: e.index, answer: STOPPED, toolUses: [], stopReason: 'end_turn', usage: null }
+    }
     const result = yield* next(e)
     // stopReason がなければ、返答は届いていない。
     if (result.stopReason !== null) await record($)
@@ -216,7 +242,7 @@ export const register: Register = (on, options) => {
 
   // 会話の圧縮もモデルを呼ぶが、turn.step を通らない。
   on('session.compact', async ($, e, next) => {
-    await waitForQuota($, next.signal)
+    await waitForQuota($, next.signal, false)
     return next.signal.aborted ? { skip: '待機中に中断されました' } : next(e)
   }).catch(($, e, next) => next(e))
 
