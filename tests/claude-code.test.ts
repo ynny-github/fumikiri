@@ -223,7 +223,7 @@ describe('/gate', () => {
     }
     await request($)
     expect(answers).toHaveLength(6)
-    expect(answers.every(a => a.includes('人が入力したときだけ'))).toBe(true)
+    expect(answers.every(a => a.includes('Only a person'))).toBe(true)
     expect(w.sent[1]! >= SPAN).toBe(true)
   })
 
@@ -263,8 +263,8 @@ describe('/gate', () => {
     world(on, over)
     await request($)
     const text = async (args: string) => (await $.command.run(typed(args))).text ?? ''
-    expect(await text('')).toMatch(/5時間枠 92%（閾値 80%）\n.*待機中/)
-    for (const bad of ['relax', 'relax abc', 'relax 0', 'relax 101']) expect(await text(bad)).toMatch(/1から100/)
-    expect(await text('stop')).toMatch(/使い方/)
+    expect(await text('')).toMatch(/5-hour 92% \(threshold 80%\)\nWaiting: 5-hour usage has reached the threshold/)
+    for (const bad of ['relax', 'relax abc', 'relax 0', 'relax 101']) expect(await text(bad)).toMatch(/from 1 to 100/)
+    expect(await text('stop')).toMatch(/Usage:/)
   })
 })

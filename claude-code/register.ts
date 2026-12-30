@@ -132,7 +132,7 @@ function show($: EngineInterface, text: string): void {
 /** 待つか止めるかを画面で聞く。答える人がいないときと、選ばれなかったときは待つ。 */
 async function askToStop($: EngineInterface, question: string): Promise<boolean> {
   try {
-    return (await $.ui.ask(question, { header: '利用枠', options: [WAIT, STOP] })) === STOP
+    return (await $.ui.ask(question, { header: 'Quota', options: [WAIT, STOP] })) === STOP
   } catch {
     return false
   }
@@ -181,28 +181,28 @@ async function runCommand($: EngineInterface, args: string, byPerson: boolean): 
 
   if (verb === '') return status()
   if (!['relax', 'reset', 'release'].includes(verb) || rest.length > 0 || (verb !== 'relax' && value !== '')) {
-    return '使い方: /gate、/gate relax 95、/gate reset、/gate release'
+    return 'Usage: /gate, /gate relax 95, /gate reset, /gate release'
   }
-  if (!byPerson) return 'この操作は、対象のセッションの画面で人が入力したときだけ受け付けます'
+  if (!byPerson) return 'Only a person typing in this session can do that'
 
   if (verb === 'relax') {
     const percent = Number(value)
-    if (value === '' || !(percent >= 1 && percent <= 100)) return '閾値は1から100の数で指定してください。例: /gate relax 95'
+    if (value === '' || !(percent >= 1 && percent <= 100)) return 'The threshold must be a number from 1 to 100. Example: /gate relax 95'
     override = relax(override, limits, readings, percent, now)
-    return `このセッションの閾値を${percent}%にしました。枠が戻ると元の閾値に戻ります\n${status()}`
+    return `Thresholds for this session are now ${percent}% until each window resets\n${status()}`
   }
   if (verb === 'reset') {
     override = noOverride
     missingReleased = false
-    return `元の閾値に戻しました\n${status()}`
+    return `Thresholds are back to normal\n${status()}`
   }
-  if (decision.kind === 'pass') return `いま待たせている枠はありません\n${status()}`
+  if (decision.kind === 'pass') return `Nothing is being held right now\n${status()}`
   if (decision.reason === 'missing') {
     missingReleased = true
-    return '使用率が届くまで、待たせずに通します'
+    return 'Requests will go through until usage data arrives'
   }
   override = release(override, readings, decision.over, now)
-  return `このセッションは、枠が戻るまで待たせません\n${status()}`
+  return `This session will not be held until the window resets\n${status()}`
 }
 
 /** 設定ファイルを手で直して数でなくなっていても、既定値で動かす。 */
@@ -216,7 +216,7 @@ export const register: Register = (on, options) => {
     const started = await next(e)
     await $.command.register({
       name: 'gate',
-      description: '利用枠の状態を見る。relax、reset、release で待ち方を変える',
+      description: 'Show quota usage. Use relax, reset or release to change how this session waits',
       argumentHint: '[relax 95 | reset | release]',
       immediate: true,
     })
@@ -236,14 +236,14 @@ export const register: Register = (on, options) => {
     show($, usageText(readings, effectiveLimits(limits, override), await $.clock.now()))
     return result
   }).catch(async function* ($, e, next) {
-    if (!next.called) $.ui.toast('利用枠を確かめられなかったため、このリクエストは待たせずに通しました')
+    if (!next.called) $.ui.toast('Could not check the quota, so this request was sent without waiting')
     return yield* next(e)
   })
 
   // 会話の圧縮もモデルを呼ぶが、turn.step を通らない。
   on('session.compact', async ($, e, next) => {
     await waitForQuota($, next.signal, false)
-    return next.signal.aborted ? { skip: '待機中に中断されました' } : next(e)
+    return next.signal.aborted ? { skip: 'Interrupted while waiting for the quota' } : next(e)
   }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'gate' }, async ($, e) => {

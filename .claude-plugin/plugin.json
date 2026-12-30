@@ -1,29 +1,29 @@
 {
   "name": "quota-gate",
   "version": "0.1.0",
-  "description": "サブスクの利用枠が閾値に達したら Claude Code の作業を待たせ、枠が戻ると続けます。",
+  "description": "Holds Claude Code when your subscription quota reaches a threshold, and continues when it resets.",
   "hooks": "./claude-code/hooks.json",
   "userConfig": {
     "fiveHourLimit": {
       "type": "number",
-      "title": "5時間枠の閾値（%）",
-      "description": "5時間枠の使用率がこの値以上になったら待たせます。",
+      "title": "5-hour threshold (%)",
+      "description": "Hold requests when 5-hour usage reaches this value.",
       "default": 80,
       "min": 1,
       "max": 100
     },
     "weeklyLimit": {
       "type": "number",
-      "title": "週の枠の閾値（%）",
-      "description": "週の枠の使用率がこの値以上になったら待たせます。",
+      "title": "Weekly threshold (%)",
+      "description": "Hold requests when weekly usage reaches this value.",
       "default": 90,
       "min": 1,
       "max": 100
     },
     "recheckMinutes": {
       "type": "number",
-      "title": "確かめ直す間隔（分）",
-      "description": "使用率が届かないとき、この間隔で1回だけリクエストを通して確かめ直します。",
+      "title": "Recheck interval (minutes)",
+      "description": "When no usage data arrives, let one request through at this interval to check again.",
       "default": 10,
       "min": 1,
       "max": 1440
