@@ -1,4 +1,4 @@
-// Claude Code の拡張。モデルに次のリクエストを送る直前で、枠の使用率を見て待たせる。
+// Claude Code mod. Checks quota usage right before each model request and holds the request if needed.
 
 import type { EngineInterface, Register } from 'claude-code'
 import { decide, newest, type Decision, type Limits, type Reading, type Readings } from '../core/decide.ts'
@@ -8,12 +8,12 @@ import { STOP, STOPPED, WAIT, askText, usageText, waitText } from './text.ts'
 const STORE_KEY = 'readings'
 
 /**
- * 待っている間に確かめ直す間隔。確かめるたびに拡張の処理時間を約1ミリ秒使い、上限は40秒なので、
- * 週の枠を7日待っても収まるように、長い待ちでは延ばす。
+ * How often to check again while waiting. Each check uses about 1 ms of the mod's own time, which is
+ * capped at 40 s, so long waits poll less often. A 7-day wait for the weekly window still fits.
  */
 const pollMs = (waited: number): number => (waited < 600_000 ? 10_000 : 30_000)
 
-// 緩和と解除はメモリにだけ置く。ファイルに書くと、別のエージェントが書き換えられる。
+// Relaxed and released thresholds live in memory only. In a file, another agent could change them.
 let limits: Limits = { five_hour: 80, seven_day: 90 }
 let recheckMs = 10 * 60_000
 let readings: Readings = {}
@@ -23,7 +23,7 @@ let override: Override = noOverride
 let exempt: boolean | undefined
 let shown = ''
 
-/** 眠っている待ちを起こす関数。/gate の操作や Esc をすぐに反映するために使う。 */
+/** Wakes sleeping waits, so that /gate commands and Esc take effect at once. */
 const sleepers = new Set<() => void>()
 
 function wakeAll(): void {
@@ -41,7 +41,7 @@ function decideNow(now: number): Decision {
   })
 }
 
-/** 共有ファイルの中身のうち、使用率として読めるものだけを取り出す。 */
+/** Keeps only the entries of the shared file that are valid readings. */
 function validReadings(value: unknown, now: number): Readings {
   const valid: Readings = {}
   if (typeof value !== 'object' || value === null) return valid
@@ -53,13 +53,13 @@ function validReadings(value: unknown, now: number): Readings {
   return valid
 }
 
-/** 同じマシンのほかのセッションに届いた値を取り込む。 */
+/** Loads readings that reached other sessions on this machine. */
 async function loadShared($: EngineInterface): Promise<void> {
   try {
     const shared = await $.store.get(STORE_KEY)
     readings = newest(readings, validReadings(shared, await $.clock.now()))
   } catch {
-    // 共有できなくても、自分に届いた値で判定できる。
+    // Without sharing, this session still has its own readings.
   }
 }
 
@@ -68,11 +68,11 @@ async function share($: EngineInterface): Promise<void> {
   try {
     await $.store.set(STORE_KEY, readings)
   } catch {
-    // 上と同じ。
+    // Same as above.
   }
 }
 
-/** 返答に付いてきた使用率を覚える。 */
+/** Records the usage that came with a response. */
 async function record($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
   const got: Readings = {}
@@ -90,7 +90,7 @@ async function record($: EngineInterface): Promise<void> {
   await share($)
 }
 
-/** サブスクの枠を使わないログインか。はっきり分かったときだけ true にする。 */
+/** Whether this login does not use the subscription quota. True only when that is certain. */
 async function isExempt($: EngineInterface): Promise<boolean> {
   if (exempt !== undefined) return exempt
   try {
@@ -103,7 +103,7 @@ async function isExempt($: EngineInterface): Promise<boolean> {
   return exempt
 }
 
-/** 外のコマンドを待つ時間は、拡張の処理時間の上限に数えられない。wakeAll で途中でも起きる。 */
+/** Time spent in an external command does not count toward the mod's own time. wakeAll ends it early. */
 async function sleep($: EngineInterface, ms: number): Promise<void> {
   const before = await $.clock.now()
   let wake = (): void => {}
@@ -118,7 +118,7 @@ async function sleep($: EngineInterface, ms: number): Promise<void> {
   const ended = await Promise.race([slept, woken])
   sleepers.delete(wake)
   if (ended === 'woken') return
-  // sleep コマンドがすぐに終わったときに、空回りしないようにする。
+  // Avoid a busy loop if the sleep command returns at once.
   const rest = ms - ((await $.clock.now()) - before)
   if (rest > ms / 2) await $.clock.sleep(rest)
 }
@@ -129,7 +129,7 @@ function show($: EngineInterface, text: string): void {
   $.ui.status(text)
 }
 
-/** 待つか止めるかを画面で聞く。答える人がいないときと、選ばれなかったときは待つ。 */
+/** Asks whether to wait or stop. Waits if nobody can answer or nothing is chosen. */
 async function askToStop($: EngineInterface, question: string): Promise<boolean> {
   try {
     return (await $.ui.ask(question, { header: 'Quota', options: [WAIT, STOP] })) === STOP
@@ -138,7 +138,7 @@ async function askToStop($: EngineInterface, question: string): Promise<boolean>
   }
 }
 
-/** 枠が戻るまで待つ。待たずに止めることを人が選んだら 'stop' を返す。 */
+/** Waits until the quota resets. Returns 'stop' if a person chose not to wait. */
 async function waitForQuota($: EngineInterface, signal: AbortSignal, canAsk: boolean): Promise<'go' | 'stop'> {
   const start = await $.clock.now()
   let asked = false
@@ -149,7 +149,7 @@ async function waitForQuota($: EngineInterface, signal: AbortSignal, canAsk: boo
     const now = await $.clock.now()
     const decision = decideNow(now)
     if (decision.kind === 'pass') {
-      // 同時に待っているリクエストが続けて通らないように、次の確かめ直しを先へ送る。
+      // Push the next recheck back, so that other waiting requests do not follow this one through.
       if (decision.reason === 'recheck') missingSince = now
       return 'go'
     }
@@ -157,7 +157,7 @@ async function waitForQuota($: EngineInterface, signal: AbortSignal, canAsk: boo
     show($, waitText(decision))
     if (canAsk && !asked) {
       asked = true
-      // 答えを待たずに先へ進み、枠が戻ったら質問が残っていても続ける。
+      // Do not block on the answer. When the quota resets, continue even if the question is still open.
       void askToStop($, askText(decision)).then(chosen => {
         stop = chosen
         if (chosen) wakeAll()
@@ -205,7 +205,7 @@ async function runCommand($: EngineInterface, args: string, byPerson: boolean): 
   return `This session will not be held until the window resets\n${status()}`
 }
 
-/** 設定ファイルを手で直して数でなくなっていても、既定値で動かす。 */
+/** Falls back to the default if the settings file was edited to something that is not a number. */
 const positive = (value: unknown, fallback: number): number => (Number(value) > 0 ? Number(value) : fallback)
 
 export const register: Register = (on, options) => {
@@ -224,14 +224,14 @@ export const register: Register = (on, options) => {
   })
 
   on('turn.step', async function* ($, e, next) {
-    // サブエージェントは、止めても親の作業が続くので聞かない。
+    // Subagents are not asked: stopping one would not stop its parent.
     if ((await waitForQuota($, next.signal, e.agentId === undefined)) === 'stop') {
       show($, usageText(readings, effectiveLimits(limits, override), await $.clock.now()))
       yield { kind: 'text', index: 0, text: STOPPED }
       return { turnId: e.turnId, index: e.index, answer: STOPPED, toolUses: [], stopReason: 'end_turn', usage: null }
     }
     const result = yield* next(e)
-    // stopReason がなければ、返答は届いていない。
+    // Without a stopReason, no response arrived.
     if (result.stopReason !== null) await record($)
     show($, usageText(readings, effectiveLimits(limits, override), await $.clock.now()))
     return result
@@ -240,7 +240,7 @@ export const register: Register = (on, options) => {
     return yield* next(e)
   })
 
-  // 会話の圧縮もモデルを呼ぶが、turn.step を通らない。
+  // Compaction calls the model too, but does not go through turn.step.
   on('session.compact', async ($, e, next) => {
     await waitForQuota($, next.signal, false)
     return next.signal.aborted ? { skip: 'Interrupted while waiting for the quota' } : next(e)

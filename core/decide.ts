@@ -1,21 +1,21 @@
-// 通すか待つかの判定。特定のツールには依存しない。時刻はすべてエポックからのミリ秒。
+// Decides whether to pass or wait. Independent of any tool. All times are in milliseconds since the epoch.
 
-/** 1つの枠の使用率。at はその値が届いた時刻。 */
+/** Usage of one quota window. `at` is when the reading arrived. */
 export type Reading = { percentUsed: number; resetsAt: number; at: number }
 
-/** 枠の名前ごとの使用率。 */
+/** Readings by window name. */
 export type Readings = Record<string, Reading>
 
-/** 枠の名前ごとの閾値（%）。 */
+/** Thresholds (%) by window name. */
 export type Limits = Record<string, number>
 
 export type Input = {
   readings: Readings
   limits: Limits
   now: number
-  /** 返答が来たのに使用率が付いていなかった時刻。使用率が届いていれば undefined。 */
+  /** When a response first came without usage data. Undefined while data is arriving. */
   missingSince?: number
-  /** 使用率が届かないとき、1回通すまでの間隔。 */
+  /** How long to wait before letting one request through when there is no usage data. */
   recheckMs: number
 }
 
@@ -27,7 +27,7 @@ export type Decision =
 export function decide({ readings, limits, now, missingSince, recheckMs }: Input): Decision {
   const live = Object.entries(readings).filter(([, r]) => r.resetsAt > now)
 
-  // 戻る時刻が遅いほうまで待つ。
+  // Wait for whichever window resets last.
   const over = live.filter(([name, r]) => r.percentUsed >= (limits[name] ?? Infinity))
   if (over.length > 0) {
     return {
@@ -38,7 +38,7 @@ export function decide({ readings, limits, now, missingSince, recheckMs }: Input
     }
   }
 
-  // 値のない返答より後に、ほかのセッションへ値が届いていれば、それを信じる。
+  // Trust a reading that reached another session after the response without data.
   if (missingSince !== undefined && !live.some(([, r]) => r.at > missingSince)) {
     const until = missingSince + recheckMs
     return now < until ? { kind: 'wait', reason: 'missing', until } : { kind: 'pass', reason: 'recheck' }
@@ -47,7 +47,7 @@ export function decide({ readings, limits, now, missingSince, recheckMs }: Input
   return { kind: 'pass', reason: 'under' }
 }
 
-/** 枠ごとに、後から届いた値を残す。 */
+/** Keeps the later reading for each window. */
 export function newest(a: Readings, b: Readings): Readings {
   const merged: Readings = { ...a }
   for (const [name, r] of Object.entries(b)) {

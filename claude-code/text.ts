@@ -1,4 +1,4 @@
-// 画面に出す文。
+// Text shown on screen.
 
 import type { Decision, Limits, Readings } from '../core/decide.ts'
 

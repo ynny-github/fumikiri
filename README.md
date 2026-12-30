@@ -1,55 +1,55 @@
 # quota-gate
 
-AI コーディングツールの利用枠を見張り、使い切る前に作業を待たせるツールです。枠が戻ると、同じ場所から続けます。
+quota-gate watches the usage quota of AI coding tools and holds the work before the quota runs out. When the quota resets, the work continues from the same place.
 
-> 開発中です。本物のログインで使用率が届くことと、画面での待機と再開は確かめました。枠が戻るまでの数時間の待ちは、まだ確かめていません。
+> Work in progress. With a real login, usage data arrives and waiting and resuming work on screen. Waiting several hours for a real reset has not been tested yet.
 
-最初の対象は Claude Code です。ほかのツールも後から足せるように、判定とツールごとの部分を分けています。
+Claude Code is the first supported tool. The decision logic is separate from the tool-specific part, so other tools can be added later.
 
-- `core/`: 使用率、閾値、戻る時刻から、通すか待つかを決める
-- `claude-code/`: Claude Code の拡張（mod）
+- `core/`: decides whether to pass or wait, from the usage, the threshold and the reset time
+- `claude-code/`: the mod for Claude Code
 
-## 動き
+## How it works
 
-モデルに次のリクエストを送る直前に使用率を見て、5時間枠が80%、週の枠が90%に達していたら待たせます。操作中のセッション、`claude -p`、サブエージェントのどれも待たせます。会話の圧縮（`/compact` と自動の圧縮）も待たせます。
+Right before each model request, quota-gate checks the usage. If the 5-hour quota has reached 80% or the weekly quota has reached 90%, it holds the request. This applies to interactive sessions, `claude -p`, subagents and compaction (both `/compact` and automatic).
 
-操作中のセッションでは、閾値に達すると画面で聞きます。画面に出す文は英語です。
+In an interactive session, it asks what to do when a threshold is reached.
 
-- **Wait until it resets:** 枠が戻ると、同じ場所から続けます。答えないままでも、Esc で質問を閉じても、同じように待ちます。
-- **Stop and return to the prompt:** リクエストを送らずに止め、入力できる状態に戻します。枠が戻る前にまた頼むと、もう一度聞きます。
+- **Wait until it resets:** continues from the same place after the reset. Leaving the question unanswered or closing it with Esc also waits.
+- **Stop and return to the prompt:** stops without sending the request and gives the prompt back. If you ask for something again before the reset, it asks again.
 
-`claude -p`、サブエージェント、会話の圧縮では、聞かずに待たせます。
+`claude -p`, subagents and compaction wait without asking.
 
-待っている間は、10秒おき（10分を過ぎたら30秒おき）に枠が戻ったかを確かめます。Esc で待つのをやめられますが、次に頼んだときも、枠が戻るまでは待ちます。
+While waiting, it checks every 10 seconds whether the quota has reset, and every 30 seconds after the first 10 minutes. Esc stops the wait, but your next request is held again until the reset.
 
-使用率は返答に付いて届くので、セッションの最初の1回は通します。サブスクなのに届かないときは待たせ、10分おきに1回だけ通して確かめ直します。API キーなど、サブスクの枠を使わないログインでは待たせません。
+Usage data comes with each response, so the first request of a session always goes through. If a subscription login gets no usage data, requests are held and one is let through every 10 minutes to check again. Logins that do not use a subscription quota, such as API keys, are never held.
 
-## 操作
+## Commands
 
-| 入力 | 動き |
+| Input | Effect |
 | --- | --- |
-| `/gate` | 使用率と、待っている理由を表示する |
-| `/gate relax 95` | このセッションの閾値を、枠が戻るまで95%にする |
-| `/gate reset` | 元の閾値に戻す |
-| `/gate release` | いま待たせている枠が戻るまで、このセッションを待たせない |
+| `/gate` | Shows the usage and why the session is waiting |
+| `/gate relax 95` | Sets the thresholds of this session to 95% until each quota resets |
+| `/gate reset` | Restores the normal thresholds |
+| `/gate release` | Stops holding this session until the quota it is waiting for resets |
 
-`relax`、`reset`、`release` は、人がそのセッションの画面で入力したときだけ受け付けます。待っている間も入力できますが、質問が出ているときは、先に「Wait until it resets」を選びます。
+`relax`, `reset` and `release` work only when a person types them in that session. You can type them while it waits. If the question is on screen, choose "Wait until it resets" first.
 
-閾値と確かめ直す間隔は、`/config` のプラグインの項目で変えられます。
+You can change the thresholds and the recheck interval in the plugin section of `/config`.
 
-## 限界
+## Limitations
 
-- macOS と Linux だけを対象にしています。待つために `sleep` コマンドを使います。
-- 出力の途中では止まりません。並行して動かすと、閾値を少し超えます。
-- 拡張の読み込みに失敗すると、待たせずに動きます。画面の下に `quota-gate` の行が出ていれば動いています。
-- エージェントが画面にキーを送る、設定や共有ファイルを書き換える、拡張を無効にするといった回避は防げません。
-- モデル別の週の枠は、拡張に届かないので見張れません。
+- It supports macOS and Linux only, because it waits with the `sleep` command.
+- It does not stop a response that is already streaming. With parallel work, usage can go slightly over the threshold.
+- If the mod fails to load, nothing is held. It is running if you see a `quota-gate` line at the bottom of the screen.
+- It cannot stop an agent from working around it, for example by sending keys to the screen, editing the settings or the shared file, or disabling the mod.
+- It cannot watch model-specific weekly quotas, because mods do not receive them.
 
-## 手元で確かめる
+## Try it yourself
 
-本物のログインで、次を順に確かめます。
+With a real login, check these in order.
 
-1. 使用率が届くか。2つ目の出力に、5時間枠（`5-hour`）と週の枠（`weekly`）の両方が出れば届いています。
+1. Usage data arrives. The second command should print both the `5-hour` and the `weekly` usage.
 
    ```sh
    git clone https://github.com/ynny-github/quota-gate && cd quota-gate
@@ -57,10 +57,10 @@ AI コーディングツールの利用枠を見張り、使い切る前に作�
    claude --plugin-dir . -p "/gate"
    ```
 
-2. 待つか。`claude --plugin-dir .` で始め、`/gate relax 1` と入力してから何か頼むと、質問が出ます。「Wait until it resets」を選んで `/gate reset` と入力すると続きます。
-3. 5時間枠が戻るまで待たせたとき、自動で続くか。途中で Mac がスリープした場合も見ます。
+2. It waits. Start `claude --plugin-dir .`, type `/gate relax 1`, then ask for something. When the question appears, choose "Wait until it resets", then type `/gate reset` to continue.
+3. It continues by itself after a real 5-hour reset, including when the Mac sleeps in the meantime.
 
-## 開発
+## Development
 
 ```sh
 claude plugin test

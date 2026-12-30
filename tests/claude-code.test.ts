@@ -3,7 +3,7 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import { STOP, STOPPED, WAIT } from '../claude-code/text.ts'
 
 const T0 = Date.UTC(2027, 0, 1)
-/** 枠が戻るまでの時間。待ちを本当に回すので、短くしてある。 */
+/** Time until the window resets. Kept short because the waits really run. */
 const SPAN = 300_000
 
 const limit = (kind: string, percentUsed: number, resetsAt: number): SessionRateLimit => ({
@@ -12,7 +12,7 @@ const limit = (kind: string, percentUsed: number, resetsAt: number): SessionRate
   resetsAt: new Date(resetsAt).toISOString(),
 })
 
-/** Claude Code の代わり。sleep は時計を進め、返答のたびに replies の順で使用率が変わる。 */
+/** Stands in for Claude Code. Sleeping advances the clock, and each response takes the next entry of replies. */
 function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai') {
   const clock = mock.clock(on, { now: T0 })
   const w = {
@@ -20,7 +20,7 @@ function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai') 
     store: new Map<string, unknown>(),
     sent: [] as number[],
     toasts: [] as string[],
-    /** 待っている間に起きること。sleep のたびに、待った回数を渡して呼ぶ。 */
+    /** What happens while waiting. Called on every sleep with the number of sleeps so far. */
     onSleep: async (_count: number): Promise<void> => {},
     sleeps: 0,
     failUsage: false,
@@ -66,7 +66,7 @@ async function request($: unknown, extra: { agentId?: string } = {}): Promise<{ 
   }
 }
 
-/** 画面の質問に答える人の代わり。undefined なら答えない。聞かれた質問を返す。 */
+/** Stands in for the person answering questions. Undefined means no answer. Returns the questions asked. */
 function person(on: On, answer: string | undefined): string[] {
   const questions: string[] = []
   on('tool.call', { tool: 'AskUserQuestion' }, async (_$, e) => {
@@ -86,8 +86,8 @@ const command = (args: string, kind: 'composer' | 'sdk' | 'scheduled-trigger' | 
 })
 const typed = (args: string) => command(args, 'composer')
 
-describe('待機', () => {
-  test('最初の1回は通し、閾値以上なら戻る時刻まで待って続ける', async ($, on) => {
+describe('waiting', () => {
+  test('passes the first request, then waits until the reset at or above the threshold', async ($, on) => {
     const w = world(on, [[limit('five_hour', 92, T0 + SPAN)], [limit('five_hour', 3, T0 + 6 * SPAN)]])
     await request($)
     await request($)
@@ -97,13 +97,13 @@ describe('待機', () => {
     expect(w.sent[2]).toBe(w.sent[1])
   })
 
-  test('戻った後もまだ閾値以上なら、新しい時刻まで待ち直す', async ($, on) => {
+  test('waits again if usage is still over the threshold after the reset', async ($, on) => {
     const w = world(on, [[limit('five_hour', 92, T0 + SPAN)], [limit('five_hour', 85, T0 + 2 * SPAN)]])
     for (let i = 0; i < 3; i++) await request($)
     expect(w.sent[2]! >= 2 * SPAN).toBe(true)
   })
 
-  test('会話の圧縮も待たせる', async ($, on) => {
+  test('holds compaction too', async ($, on) => {
     const w = world(on, [[limit('five_hour', 92, T0 + SPAN)]])
     const messages = [{ role: 'user' as const, text: 'x', toolUses: [] }]
     let compactedAt = -1
@@ -116,7 +116,7 @@ describe('待機', () => {
     expect(compactedAt >= SPAN).toBe(true)
   })
 
-  test('止めることを選ぶと、送らずに返す。次に頼むとまた聞く', async ($, on) => {
+  test('returns without sending when stop is chosen, and asks again next time', async ($, on) => {
     const w = world(on, [[limit('five_hour', 92, T0 + SPAN)]])
     const questions = person(on, STOP)
     await request($)
@@ -126,8 +126,8 @@ describe('待機', () => {
     expect(questions.length).toBe(2)
   })
 
-  for (const answer of [WAIT, 'あとで決める', undefined]) {
-    test(`質問に「${answer ?? '（答えない）'}」なら、枠が戻ると続く`, async ($, on) => {
+  for (const answer of [WAIT, 'decide later', undefined]) {
+    test(`continues after the reset when the answer is ${answer ?? 'missing'}`, async ($, on) => {
       const w = world(on, [[limit('five_hour', 92, T0 + SPAN)]])
       const questions = person(on, answer)
       await request($)
@@ -137,7 +137,7 @@ describe('待機', () => {
     })
   }
 
-  test('サブエージェントには聞かずに待たせる', async ($, on) => {
+  test('holds subagents without asking', async ($, on) => {
     const w = world(on, [[limit('five_hour', 92, T0 + SPAN)]])
     const questions = person(on, STOP)
     await request($)
@@ -146,21 +146,21 @@ describe('待機', () => {
     expect(questions.length).toBe(0)
   })
 
-  test('閾値は設定で変えられる', { options: { fiveHourLimit: 95 } }, async ($, on) => {
+  test('takes thresholds from the settings', { options: { fiveHourLimit: 95 } }, async ($, on) => {
     const w = world(on, [[limit('five_hour', 92, T0 + SPAN)]])
     await request($)
     await request($)
     expect(w.sent).toEqual([0, 0])
   })
 
-  test('ほかのセッションに届いた値でも待つ', async ($, on) => {
+  test('waits on a reading from another session', async ($, on) => {
     const w = world(on, [[limit('five_hour', 10, T0 + 5 * SPAN)]])
     w.store.set('readings', { five_hour: { percentUsed: 90, resetsAt: T0 + SPAN, at: T0 - 1 } })
     await request($)
     expect(w.sent[0]! >= SPAN).toBe(true)
   })
 
-  test('共有ファイルが壊れていても動く', async ($, on) => {
+  test('works with a broken shared file', async ($, on) => {
     const w = world(on, [[limit('five_hour', 10, T0 + SPAN)]])
     w.store.set('readings', { five_hour: 'x', seven_day: { percentUsed: 99, resetsAt: T0 + SPAN, at: T0 + SPAN } })
     await request($)
@@ -168,15 +168,15 @@ describe('待機', () => {
   })
 })
 
-describe('使用率が届かないとき', () => {
-  test('設定した間隔で1回だけ通す', { options: { recheckMinutes: 5 } }, async ($, on) => {
+describe('no usage data', () => {
+  test('lets one request through per interval', { options: { recheckMinutes: 5 } }, async ($, on) => {
     const w = world(on, [[]])
     for (let i = 0; i < 3; i++) await request($)
     expect(w.sent[1]! >= 300_000 && w.sent[1]! < 310_000).toBe(true)
     expect(w.sent[2]! >= 600_000 && w.sent[2]! < 620_000).toBe(true)
   })
 
-  test('同時に待っていても、続けて通るのは1つだけ', { options: { recheckMinutes: 1 } }, async ($, on) => {
+  test('lets only one of several waiting requests through', { options: { recheckMinutes: 1 } }, async ($, on) => {
     const w = world(on, [[]])
     await request($)
     await Promise.all([request($), request($)])
@@ -184,13 +184,13 @@ describe('使用率が届かないとき', () => {
     expect(w.sent[2]! - w.sent[1]! >= 50_000).toBe(true)
   })
 
-  test('API キーなら待たせない', async ($, on) => {
+  test('does not hold API key logins', async ($, on) => {
     const w = world(on, [[]], 'api_key')
     for (let i = 0; i < 3; i++) await request($)
     expect(w.sent).toEqual([0, 0, 0])
   })
 
-  test('API キーなら、ほかのセッションの使用率でも待たせない', async ($, on) => {
+  test('does not hold API key logins on readings from other sessions', async ($, on) => {
     const w = world(on, [[]], 'api_key')
     w.store.set('readings', { five_hour: { percentUsed: 99, resetsAt: T0 + SPAN, at: T0 - 1 } })
     await request($)
@@ -201,7 +201,7 @@ describe('使用率が届かないとき', () => {
 describe('/gate', () => {
   const over = [[limit('five_hour', 92, T0 + SPAN)]]
 
-  test('人が緩めると、待っているリクエストが続く', async ($, on) => {
+  test('continues a waiting request when a person relaxes the threshold', async ($, on) => {
     const w = world(on, over)
     await request($)
     w.onSleep = async n => {
@@ -211,7 +211,7 @@ describe('/gate', () => {
     expect(w.sent[1]! < 60_000).toBe(true)
   })
 
-  test('人の入力でなければ、緩和も解除も受け付けない', async ($, on) => {
+  test('rejects relax and release unless a person typed them', async ($, on) => {
     const w = world(on, over)
     await request($)
     const answers: string[] = []
@@ -227,7 +227,7 @@ describe('/gate', () => {
     expect(w.sent[1]! >= SPAN).toBe(true)
   })
 
-  test('緩めた値は共有ファイルに書かない', async ($, on) => {
+  test('does not write the relaxed threshold to the shared file', async ($, on) => {
     const w = world(on, over)
     await request($)
     await $.command.run(typed('relax 95'))
@@ -236,7 +236,7 @@ describe('/gate', () => {
     expect(JSON.stringify(w.store.get('readings')).includes('95')).toBe(false)
   })
 
-  test('解除すると枠が戻るまで通し、戻ると元の閾値で待つ', async ($, on) => {
+  test('passes until the reset after release, then uses the normal threshold', async ($, on) => {
     const next = limit('five_hour', 90, T0 + 3 * SPAN)
     const w = world(on, [...over, ...over, [next]])
     await request($)
@@ -250,7 +250,7 @@ describe('/gate', () => {
     expect(w.sent[3]! >= 3 * SPAN).toBe(true)
   })
 
-  test('reset で元の閾値に戻る', async ($, on) => {
+  test('restores the thresholds on reset', async ($, on) => {
     const w = world(on, over)
     await request($)
     await $.command.run(typed('relax 95'))
@@ -259,7 +259,7 @@ describe('/gate', () => {
     expect(w.sent[1]! >= SPAN).toBe(true)
   })
 
-  test('状態と、使い方の間違いを答える', async ($, on) => {
+  test('reports status and usage errors', async ($, on) => {
     world(on, over)
     await request($)
     const text = async (args: string) => (await $.command.run(typed(args))).text ?? ''
