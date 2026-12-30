@@ -7,8 +7,11 @@ import { usageText, waitText } from './text.ts'
 
 const STORE_KEY = 'readings'
 
-/** 待っている間に確かめ直す間隔。長い待ちでは延ばし、拡張の処理時間の上限に積もらないようにする。 */
-const pollMs = (waited: number): number => (waited < 600_000 ? 3000 : 10_000)
+/**
+ * 待っている間に確かめ直す間隔。確かめるたびに拡張の処理時間を約1ミリ秒使い、上限は40秒なので、
+ * 週の枠を7日待っても収まるように、長い待ちでは延ばす。
+ */
+const pollMs = (waited: number): number => (waited < 600_000 ? 10_000 : 30_000)
 
 // 緩和と解除はメモリにだけ置く。ファイルに書くと、別のエージェントが書き換えられる。
 let limits: Limits = { five_hour: 80, seven_day: 90 }
@@ -19,6 +22,13 @@ let missingReleased = false
 let override: Override = noOverride
 let exempt: boolean | undefined
 let shown = ''
+
+/** 眠っている待ちを起こす関数。/gate の操作や Esc をすぐに反映するために使う。 */
+const sleepers = new Set<() => void>()
+
+function wakeAll(): void {
+  for (const wake of sleepers) wake()
+}
 
 function decideNow(now: number): Decision {
   override = refresh(override, readings, now)
@@ -93,14 +103,22 @@ async function isExempt($: EngineInterface): Promise<boolean> {
   return exempt
 }
 
-/** 外のコマンドを待つ時間は、拡張の処理時間の上限（40秒）に数えられない。 */
+/** 外のコマンドを待つ時間は、拡張の処理時間の上限に数えられない。wakeAll で途中でも起きる。 */
 async function sleep($: EngineInterface, ms: number): Promise<void> {
   const before = await $.clock.now()
-  try {
-    await $.process.run(['sleep', (ms / 1000).toFixed(2)], { timeoutMs: ms + 5000 })
-  } catch {
-    // 下で待ち直す。
-  }
+  let wake = (): void => {}
+  const woken = new Promise<'woken'>(resolve => {
+    wake = () => resolve('woken')
+  })
+  sleepers.add(wake)
+  const slept = $.process.run(['sleep', (ms / 1000).toFixed(2)], { timeoutMs: ms + 5000 }).then(
+    () => 'slept' as const,
+    () => 'failed' as const,
+  )
+  const ended = await Promise.race([slept, woken])
+  sleepers.delete(wake)
+  if (ended === 'woken') return
+  // sleep コマンドがすぐに終わったときに、空回りしないようにする。
   const rest = ms - ((await $.clock.now()) - before)
   if (rest > ms / 2) await $.clock.sleep(rest)
 }
@@ -113,6 +131,7 @@ function show($: EngineInterface, text: string): void {
 
 async function waitForQuota($: EngineInterface, signal: AbortSignal): Promise<void> {
   const start = await $.clock.now()
+  signal.addEventListener('abort', wakeAll, { once: true })
   for (;;) {
     await loadShared($)
     const now = await $.clock.now()
@@ -195,7 +214,15 @@ export const register: Register = (on, options) => {
     return yield* next(e)
   })
 
-  on('command.run', { command: 'gate' }, async ($, e) => ({
-    text: await runCommand($, e.args, e.origin.kind === 'composer'),
-  }))
+  // 会話の圧縮もモデルを呼ぶが、turn.step を通らない。
+  on('session.compact', async ($, e, next) => {
+    await waitForQuota($, next.signal)
+    return next.signal.aborted ? { skip: '待機中に中断されました' } : next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('command.run', { command: 'gate' }, async ($, e) => {
+    const text = await runCommand($, e.args, e.origin.kind === 'composer')
+    wakeAll()
+    return { text }
+  })
 }

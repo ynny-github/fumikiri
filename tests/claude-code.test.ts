@@ -2,7 +2,7 @@ import type { On, SessionRateLimit } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 const T0 = Date.UTC(2027, 0, 1)
-/** 枠が戻るまでの時間。3秒ごとの待ちを本当に回すので、短くしてある。 */
+/** 枠が戻るまでの時間。待ちを本当に回すので、短くしてある。 */
 const SPAN = 300_000
 
 const limit = (kind: string, percentUsed: number, resetsAt: number): SessionRateLimit => ({
@@ -85,6 +85,19 @@ describe('待機', () => {
     const w = world(on, [[limit('five_hour', 92, T0 + SPAN)], [limit('five_hour', 85, T0 + 2 * SPAN)]])
     for (let i = 0; i < 3; i++) await request($)
     expect(w.sent[2]! >= 2 * SPAN).toBe(true)
+  })
+
+  test('会話の圧縮も待たせる', async ($, on) => {
+    const w = world(on, [[limit('five_hour', 92, T0 + SPAN)]])
+    const messages = [{ role: 'user' as const, text: 'x', toolUses: [] }]
+    let compactedAt = -1
+    on('session.compact', () => {
+      compactedAt = w.clock.now() - T0
+      return { messages }
+    })
+    await request($)
+    await $.session.compact({ trigger: 'auto', messages })
+    expect(compactedAt >= SPAN).toBe(true)
   })
 
   test('閾値は設定で変えられる', { options: { fiveHourLimit: 95 } }, async ($, on) => {
