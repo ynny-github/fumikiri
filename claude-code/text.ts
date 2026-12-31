@@ -1,6 +1,6 @@
 // Text shown on screen.
 
-import type { Decision, Limits, Readings } from '../core/decide.ts'
+import type { Decision, Limits, Readings } from './core/decide.ts'
 
 const NAMES: Record<string, string> = { five_hour: '5-hour', seven_day: 'weekly' }
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']

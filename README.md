@@ -6,8 +6,9 @@ quota-gate watches the usage quota of AI coding tools and holds the work before 
 
 Claude Code is the first supported tool. The decision logic is separate from the tool-specific part, so other tools can be added later.
 
-- `core/`: decides whether to pass or wait, from the usage, the threshold and the reset time
-- `claude-code/`: the mod for Claude Code
+- `claude-code/`: the plugin for Claude Code. Everything that Claude Code loads is in this folder.
+- `claude-code/core/`: decides whether to pass or wait, from the usage, the threshold and the reset time. It does not depend on Claude Code.
+- `schema/`: the format of the usage file that other programs read
 
 ## Installation
 
@@ -19,7 +20,7 @@ At the prompt of a Claude Code session in a terminal:
 
 Answer `y` to add the marketplace, then choose a scope. The mod is active in that session at once, and in every session started afterwards. From a shell, `claude plugin install quota-gate --marketplace ynny-github/quota-gate` does the same. In the desktop app, where `/plugin` does not run, click + next to the prompt box, then Plugins, Add marketplace with `ynny-github/quota-gate`, then Add plugin.
 
-To run it from a checkout instead, start Claude Code with `claude --plugin-dir /path/to/quota-gate`.
+To run it from a checkout instead, start Claude Code with `claude --plugin-dir /path/to/quota-gate/claude-code`.
 
 It needs Claude Code 2.1.275 or later.
 
@@ -96,20 +97,23 @@ With a real login, check these in order.
 
    ```sh
    git clone https://github.com/ynny-github/quota-gate && cd quota-gate
-   claude --plugin-dir . -p "hello"
-   claude --plugin-dir . -p "/gate"
+   claude --plugin-dir claude-code -p "hello"
+   claude --plugin-dir claude-code -p "/gate"
    ```
 
-2. It waits. Start `claude --plugin-dir .`, type `/gate relax 1`, then ask for something. When the question appears, choose "Wait until it resets", then type `/gate reset` to continue.
+2. It waits. Start `claude --plugin-dir claude-code`, type `/gate relax 1`, then ask for something. When the question appears, choose "Wait until it resets", then type `/gate reset` to continue.
 3. It continues by itself after a real 5-hour reset, including when the Mac sleeps in the meantime.
 
 ## Development
 
 ```sh
-claude plugin test
-node --test tests/schema.mjs   # needs Node.js 22.18 or later
-claude plugin validate .
+claude plugin test claude-code
+node --test claude-code/tests/schema.mjs   # needs Node.js 22.18 or later
+claude plugin validate claude-code         # the plugin
+claude plugin validate .                   # the marketplace
 ```
+
+To type-check, start Claude Code once with `claude --plugin-dir claude-code`, which writes the type declarations to `claude-code/.claude-plugin/types/`, then run `tsc --noEmit -p claude-code`.
 
 ## License
 

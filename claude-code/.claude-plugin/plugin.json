@@ -2,8 +2,12 @@
   "name": "quota-gate",
   "version": "0.3.0",
   "license": "MIT",
+  "author": {
+    "name": "Yuya Nagai",
+    "url": "https://github.com/ynny-github"
+  },
   "description": "Holds Claude Code when your subscription quota reaches a threshold, and continues when it resets.",
-  "hooks": "./claude-code/hooks.json",
+  "hooks": "./hooks.json",
   "userConfig": {
     "fiveHourLimit": {
       "type": "number",
