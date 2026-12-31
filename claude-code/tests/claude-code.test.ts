@@ -1,6 +1,6 @@
 import type { On, SessionRateLimit, TurnStopReason } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
-import { STOP, STOPPED, WAIT } from '../claude-code/text.ts'
+import { STOP, STOPPED, WAIT } from '../text.ts'
 
 const T0 = Date.UTC(2027, 0, 1)
 /** Time until the window resets. Kept short because the waits really run. */

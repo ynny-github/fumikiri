@@ -1,5 +1,5 @@
 {
   "name": "quota-gate",
   "owner": { "name": "ynny-github" },
-  "plugins": [{ "name": "quota-gate", "source": "./" }]
+  "plugins": [{ "name": "quota-gate", "source": "./claude-code" }]
 }

@@ -1,4 +1,4 @@
-// Checks the usage file against its JSON Schema. Run with: node --test tests/schema.mjs
+// Checks the usage file against its JSON Schema. Run with: node --test claude-code/tests/schema.mjs
 // It is apart from the other tests because `claude plugin test` cannot read a JSON file.
 
 import assert from 'node:assert/strict'
@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { SCHEMA_VERSION, usageFile } from '../core/usage-file.ts'
 
-const schema = JSON.parse(readFileSync(new URL(`../schema/usage.v${SCHEMA_VERSION}.schema.json`, import.meta.url), 'utf8'))
+const schema = JSON.parse(readFileSync(new URL(`../../schema/usage.v${SCHEMA_VERSION}.schema.json`, import.meta.url), 'utf8'))
 const NOTES = ['$schema', 'title', 'description']
 
 /** Supports only the keywords the schema uses, and fails on any other, so that none is skipped unnoticed. */

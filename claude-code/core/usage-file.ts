@@ -1,5 +1,6 @@
 // The usage file that other programs of the same user may read. Its format is a public contract, described by
-// schema/usage.v1.schema.json. quota-gate only writes it, so changing it never affects whether a request is held.
+// schema/usage.v1.schema.json at the root of the repository. quota-gate only writes it, so changing it never
+// affects whether a request is held.
 
 import type { Readings } from './decide.ts'
 

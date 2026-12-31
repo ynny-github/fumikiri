@@ -1,9 +1,9 @@
 // Claude Code mod. Checks quota usage right before each model request and holds the request if needed.
 
 import type { EngineInterface, Register } from 'claude-code'
-import { decide, newest, type Decision, type Limits, type Reading, type Readings } from '../core/decide.ts'
-import { effectiveLimits, noOverride, refresh, relax, release, type Override } from '../core/override.ts'
-import { dueWrite, usageFile, type Written } from '../core/usage-file.ts'
+import { decide, newest, type Decision, type Limits, type Reading, type Readings } from './core/decide.ts'
+import { effectiveLimits, noOverride, refresh, relax, release, type Override } from './core/override.ts'
+import { dueWrite, usageFile, type Written } from './core/usage-file.ts'
 import { STOP, STOPPED, WAIT, askText, kindOf, nameOf, usageText, waitText } from './text.ts'
 
 /**
