@@ -1,6 +1,8 @@
-# quota-gate
+# fumikiri
 
-quota-gate watches the usage quota of AI coding tools and holds the work before the quota runs out. When the quota resets, the work continues from the same place.
+fumikiri (踏切) is Japanese for a railway crossing: while the gate is down you wait, and when it opens you go on.
+
+fumikiri watches the usage limit of AI coding tools and pauses the work before the quota runs out. When the quota resets, the work resumes from the same place.
 
 > Work in progress. With a real login, usage data arrives and waiting and resuming work on screen. Waiting several hours for a real reset has not been tested yet.
 
@@ -15,18 +17,26 @@ Claude Code is the first supported tool. The decision logic is separate from the
 At the prompt of a Claude Code session in a terminal:
 
 ```
-/plugin install quota-gate --marketplace ynny-github/quota-gate
+/plugin install fumikiri --marketplace ynny-github/fumikiri
 ```
 
-Answer `y` to add the marketplace, then choose a scope. The mod is active in that session at once, and in every session started afterwards. From a shell, `claude plugin install quota-gate --marketplace ynny-github/quota-gate` does the same. In the desktop app, where `/plugin` does not run, click + next to the prompt box, then Plugins, Add marketplace with `ynny-github/quota-gate`, then Add plugin.
+Answer `y` to add the marketplace, then choose a scope. The mod is active in that session at once, and in every session started afterwards. From a shell, `claude plugin install fumikiri --marketplace ynny-github/fumikiri` does the same. In the desktop app, where `/plugin` does not run, click + next to the prompt box, then Plugins, Add marketplace with `ynny-github/fumikiri`, then Add plugin.
 
-To run it from a checkout instead, start Claude Code with `claude --plugin-dir /path/to/quota-gate/claude-code`.
+To run it from a checkout instead, start Claude Code with `claude --plugin-dir /path/to/fumikiri/claude-code`.
 
 It needs Claude Code 2.1.275 or later.
 
+### Upgrading from quota-gate
+
+fumikiri was called quota-gate up to version 0.3.0. If quota-gate is installed, do not run the install line above: it would add the marketplace a second time. Instead, type `/plugin marketplace update quota-gate` (or run `claude plugin marketplace update quota-gate` in a shell) and start a new session. Marketplaces also refresh by themselves a few minutes after a session's first message. The next session then loads fumikiri 0.4.0 in place of quota-gate, and quota-gate is gone. The `/gate` command is now `/fumikiri`, and `relax` is now `threshold`.
+
+Your thresholds and the recheck interval carry over. The usage that sessions on this machine share starts afresh with the next response. On your machine the marketplace keeps the name `quota-gate`, so the plugin is listed as `fumikiri@quota-gate`; that is fine. Removing the marketplace and installing again instead would delete your settings.
+
+The usage file for other programs moves to `~/.local/state/fumikiri/claude-code.json`. The old file at `~/.local/state/quota-gate/claude-code.json` is not updated anymore, so point other programs at the new one and delete the old file.
+
 ## How it works
 
-Right before each model request, quota-gate checks the usage. If the 5-hour quota has reached 80% or the weekly quota has reached 90%, it holds the request. This applies to interactive sessions, `claude -p`, subagents and compaction (both `/compact` and automatic). It does not hold `/btw` or the naming of the session title: those requests do not go through the step it watches.
+Right before each model request, fumikiri checks the usage. If the 5-hour quota has reached 80% or the weekly quota has reached 90%, it holds the request. This applies to interactive sessions, `claude -p`, subagents and compaction (both `/compact` and automatic). It does not hold `/btw` or the naming of the session title: those requests do not go through the step it watches.
 
 In an interactive session, it asks what to do when a threshold is reached.
 
@@ -35,27 +45,27 @@ In an interactive session, it asks what to do when a threshold is reached.
 
 `claude -p`, subagents and compaction wait without asking. `claude -p` prints nothing while it waits: it looks paused until the quota resets.
 
-While waiting, it checks whether the quota has reset every 10 seconds for the first 10 minutes, every 30 seconds for the rest of the first hour, and every 5 minutes after that. The wait ends at the reset time either way, and `/gate` commands and Esc take effect at once. Esc stops the wait, but your next request is held again until the reset.
+While waiting, it checks whether the quota has reset every 10 seconds for the first 10 minutes, every 30 seconds for the rest of the first hour, and every 5 minutes after that. The wait ends at the reset time either way, and `/fumikiri` commands and Esc take effect at once. Esc stops the wait, but your next request is held again until the reset.
 
-Usage data comes with each response, so the first request of a session always goes through. A request that is refused because the quota ran out also brings usage data, so the next request waits for the reset. If a subscription login gets no usage data, requests are held and one is let through every 10 minutes to check again. Logins that do not use a subscription quota are never held: an API key set directly or through an `apiKeyHelper`, an Anthropic Console account (`claude auth login --console`), and Bedrock, Vertex and Foundry.
+Usage data comes with each response, and sessions of the same user on one machine share the latest reading. A new session starts from the reading that earlier sessions saved: if that is already at the threshold, its first request waits for the reset. Without a saved reading, the first request goes through and brings the data. A request that is refused because the quota ran out also brings usage data, so the next request waits for the reset. If a subscription login gets no usage data, requests are held and one is let through every 10 minutes to check again. Logins that do not use a subscription quota are never held: an API key set directly or through an `apiKeyHelper`, an Anthropic Console account (`claude auth login --console`), and Bedrock, Vertex and Foundry.
 
 ## Commands
 
 | Input | Effect |
 | --- | --- |
-| `/gate` | Shows the usage and why the session is waiting |
-| `/gate relax 95` | Sets both thresholds of this session to 95% until each quota resets |
-| `/gate relax weekly 95` | Sets only the weekly threshold of this session to 95% until it resets. `5-hour` (or `5h`) works the same |
-| `/gate reset` | Restores the normal thresholds |
-| `/gate release` | Stops holding this session until the quota it is waiting for resets |
+| `/fumikiri` | Shows the usage and why the session is waiting |
+| `/fumikiri threshold 95` | Sets both thresholds of this session to 95% until each quota resets |
+| `/fumikiri threshold 5h 95` | Sets only the 5-hour threshold of this session to 95% until it resets. `weekly` works the same, and `5-hour` is accepted too |
+| `/fumikiri reset` | Restores the normal thresholds |
+| `/fumikiri release` | Stops holding this session until the quota it is waiting for resets |
 
-`relax`, `reset` and `release` work only when a person types them in that session. You can type them while it waits. If the question is on screen, choose "Wait until it resets" first. The last command wins: `relax` after `release` holds the session again at the relaxed threshold, and `release` after `relax` lets it through. A command that names one window leaves the other as it was.
+`threshold`, `reset` and `release` work only when a person types them in that session. You can type them while it waits. If the question is on screen, choose "Wait until it resets" first. The last command wins: `threshold` after `release` holds the session again at the new threshold, and `release` after `threshold` lets it through. A command that names one window leaves the other as it was.
 
 You can change the thresholds and the recheck interval in the plugin section of `/config`.
 
 ## Usage file for other programs
 
-After a response, quota-gate writes the usage to `~/.local/state/quota-gate/claude-code.json`, so that other programs of the same user on the same machine can read it.
+After a response, fumikiri writes the usage to `~/.local/state/fumikiri/claude-code.json`, so that other programs of the same user on the same machine can read it.
 
 ```json
 {
@@ -79,7 +89,7 @@ If you read this file:
 - Ignore fields you do not know. New ones can appear without a new version.
 - Treat a window as out of date once `resetsAt` has passed. Nothing updates the file while no session gets a response.
 
-The file is replaced in one step, so you never read half of it. It is written when a value changes, and otherwise at most once a minute per session. quota-gate itself never reads it, so editing it does not affect what is held. If you use several accounts on one machine, they all write to this one file.
+The file is replaced in one step, so you never read half of it. It is written when a value changes, and otherwise at most once a minute per session. fumikiri itself never reads it, so editing it does not affect what is held. If you use several accounts on one machine, they all write to this one file.
 
 ## Limitations
 
@@ -96,12 +106,12 @@ With a real login, check these in order.
 1. Usage data arrives. The second command should print both the `5-hour` and the `weekly` usage.
 
    ```sh
-   git clone https://github.com/ynny-github/quota-gate && cd quota-gate
+   git clone https://github.com/ynny-github/fumikiri && cd fumikiri
    claude --plugin-dir claude-code -p "hello"
-   claude --plugin-dir claude-code -p "/gate"
+   claude --plugin-dir claude-code -p "/fumikiri"
    ```
 
-2. It waits. Start `claude --plugin-dir claude-code`, type `/gate relax 1`, then ask for something. When the question appears, choose "Wait until it resets", then type `/gate reset` to continue.
+2. It waits. Start `claude --plugin-dir claude-code`, type `/fumikiri threshold 1`, then ask for something. When the question appears, choose "Wait until it resets", then type `/fumikiri reset` to continue.
 3. It continues by itself after a real 5-hour reset, including when the Mac sleeps in the meantime.
 
 ## Development

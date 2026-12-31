@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "quota-gate usage file, version 1",
+  "title": "fumikiri usage file, version 1",
   "description": "Usage of a tool's subscription quota. Readers should ignore fields they do not know.",
   "type": "object",
   "required": ["schemaVersion", "updatedAt", "windows"],

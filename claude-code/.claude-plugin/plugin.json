@@ -1,12 +1,12 @@
 {
-  "name": "quota-gate",
-  "version": "0.3.0",
+  "name": "fumikiri",
+  "version": "0.4.0",
   "license": "MIT",
   "author": {
     "name": "Yuya Nagai",
     "url": "https://github.com/ynny-github"
   },
-  "description": "Holds Claude Code when your subscription quota reaches a threshold, and continues when it resets.",
+  "description": "Pauses Claude Code before you hit a usage limit, and resumes when the quota resets. A railway crossing (踏切) for your subscription quota.",
   "hooks": "./hooks.json",
   "userConfig": {
     "fiveHourLimit": {
