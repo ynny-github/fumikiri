@@ -101,8 +101,11 @@ async function record($: EngineInterface, answered: boolean): Promise<void> {
   await share($)
 }
 
-/** Logins that bill API usage instead of a subscription: an API key, set directly or by an `apiKeyHelper`. */
-const API_KEY_METHODS = ['api_key', 'api_key_helper']
+/**
+ * Logins that bill API usage instead of a subscription: an API key, set directly or by an `apiKeyHelper`,
+ * and an Anthropic Console account (`claude auth login --console`).
+ */
+const API_BILLED_METHODS = ['api_key', 'api_key_helper', 'console']
 
 /** Whether this login does not use the subscription quota. True only when that is certain. */
 async function isExempt($: EngineInterface): Promise<boolean> {
@@ -111,7 +114,7 @@ async function isExempt($: EngineInterface): Promise<boolean> {
     const { stdout } = await $.process.run(['claude', 'auth', 'status'], { timeoutMs: 10_000 })
     const status = JSON.parse(stdout) as { authMethod?: string; apiProvider?: string }
     exempt =
-      API_KEY_METHODS.includes(status.authMethod ?? '') || (status.apiProvider !== undefined && status.apiProvider !== 'firstParty')
+      API_BILLED_METHODS.includes(status.authMethod ?? '') || (status.apiProvider !== undefined && status.apiProvider !== 'firstParty')
   } catch {
     exempt = false
   }

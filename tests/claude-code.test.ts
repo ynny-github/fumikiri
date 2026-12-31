@@ -237,7 +237,7 @@ describe('no usage data', () => {
     expect(w.sent[2]! - w.sent[1]! >= 50_000).toBe(true)
   })
 
-  for (const method of ['api_key', 'api_key_helper']) {
+  for (const method of ['api_key', 'api_key_helper', 'console']) {
     test(`does not hold ${method} logins`, async ($, on) => {
       const w = world(on, [[]], method)
       for (let i = 0; i < 3; i++) await request($)

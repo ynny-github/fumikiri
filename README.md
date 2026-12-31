@@ -36,7 +36,7 @@ In an interactive session, it asks what to do when a threshold is reached.
 
 While waiting, it checks whether the quota has reset every 10 seconds for the first 10 minutes, every 30 seconds for the rest of the first hour, and every 5 minutes after that. The wait ends at the reset time either way, and `/gate` commands and Esc take effect at once. Esc stops the wait, but your next request is held again until the reset.
 
-Usage data comes with each response, so the first request of a session always goes through. A request that is refused because the quota ran out also brings usage data, so the next request waits for the reset. If a subscription login gets no usage data, requests are held and one is let through every 10 minutes to check again. Logins that do not use a subscription quota, such as an API key set directly or through an `apiKeyHelper`, are never held.
+Usage data comes with each response, so the first request of a session always goes through. A request that is refused because the quota ran out also brings usage data, so the next request waits for the reset. If a subscription login gets no usage data, requests are held and one is let through every 10 minutes to check again. Logins that do not use a subscription quota are never held: an API key set directly or through an `apiKeyHelper`, an Anthropic Console account (`claude auth login --console`), and Bedrock, Vertex and Foundry.
 
 ## Commands
 
