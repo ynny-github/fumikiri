@@ -18,6 +18,9 @@ function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai') 
   const w = {
     clock,
     store: new Map<string, unknown>(),
+    files: new Map<string, string>(),
+    fileWrites: 0,
+    failRename: false,
     sent: [] as number[],
     toasts: [] as string[],
     /** Every line pinned at the bottom of the screen, in order. */
@@ -30,6 +33,22 @@ function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai') 
     failUsage: false,
   }
   let current: SessionRateLimit[] = []
+  mock.env(on, { HOME: '/home/me' })
+  on('fs.write', (_$, e) => {
+    w.files.set(e.path, e.text)
+    w.fileWrites++
+    return { value: undefined }
+  })
+  on('fs.rename', (_$, e) => {
+    if (w.failRename) return { deny: 'no' }
+    w.files.set(e.to, w.files.get(e.from) ?? '')
+    w.files.delete(e.from)
+    return { value: undefined }
+  })
+  on('fs.remove', (_$, e) => {
+    w.files.delete(e.path)
+    return { value: undefined }
+  })
   on('store.get', (_$, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_$, e) => {
     w.store.set(e.key, e.value)
@@ -132,7 +151,7 @@ describe('waiting', () => {
     w.stopReason = null
     await request($)
     expect(w.sent).toEqual([0, 0])
-    expect((w.store.get('readings') as { five_hour: { percentUsed: number } }).five_hour.percentUsed).toBe(100)
+    expect((w.store.get('readings.v1') as { five_hour: { percentUsed: number } }).five_hour.percentUsed).toBe(100)
     w.stopReason = 'end_turn'
     await request($)
     expect(w.sent[2]! >= SPAN).toBe(true)
@@ -144,7 +163,7 @@ describe('waiting', () => {
     await w.clock.advance(1000)
     w.stopReason = null
     await request($)
-    expect((w.store.get('readings') as { five_hour: { at: number } }).five_hour.at).toBe(T0)
+    expect((w.store.get('readings.v1') as { five_hour: { at: number } }).five_hour.at).toBe(T0)
   })
 
   test('a 7-day wait takes few enough checks to fit the time the hook may use', { timeoutMs: 120_000 }, async ($, on) => {
@@ -201,23 +220,63 @@ describe('waiting', () => {
     on('command.register', (_$, e) => ({ value: { command: e.name } }))
     await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
     expect(w.statuses.at(-1)).toBe('No usage data yet')
-    w.store.set('readings', { five_hour: { percentUsed: 42, resetsAt: T0 + SPAN, at: T0 - 1 } })
+    w.store.set('readings.v1', { five_hour: { percentUsed: 42, resetsAt: T0 + SPAN, at: T0 - 1 } })
     await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
     expect(w.statuses.at(-1)).toBe('5-hour 42% (threshold 80%)')
   })
 
   test('waits on a reading from another session', async ($, on) => {
     const w = world(on, [[limit('five_hour', 10, T0 + 5 * SPAN)]])
-    w.store.set('readings', { five_hour: { percentUsed: 90, resetsAt: T0 + SPAN, at: T0 - 1 } })
+    w.store.set('readings.v1', { five_hour: { percentUsed: 90, resetsAt: T0 + SPAN, at: T0 - 1 } })
     await request($)
     expect(w.sent[0]! >= SPAN).toBe(true)
   })
 
   test('works with a broken shared file', async ($, on) => {
     const w = world(on, [[limit('five_hour', 10, T0 + SPAN)]])
-    w.store.set('readings', { five_hour: 'x', seven_day: { percentUsed: 99, resetsAt: T0 + SPAN, at: T0 + SPAN } })
+    w.store.set('readings.v1', { five_hour: 'x', seven_day: { percentUsed: 99, resetsAt: T0 + SPAN, at: T0 + SPAN } })
     await request($)
     expect(w.sent).toEqual([0])
+  })
+})
+
+describe('usage file', () => {
+  const path = '/home/me/.local/state/quota-gate/claude-code.json'
+
+  test('is written for other programs, with nothing left beside it', async ($, on) => {
+    const w = world(on, [[limit('five_hour', 7, T0 + SPAN)]])
+    await request($)
+    expect([...w.files.keys()]).toEqual([path])
+    expect(JSON.parse(w.files.get(path)!)).toEqual({
+      schemaVersion: 1,
+      updatedAt: '2027-01-01T00:00:00.000Z',
+      windows: { five_hour: { percentUsed: 7, resetsAt: '2027-01-01T00:05:00.000Z', observedAt: '2027-01-01T00:00:00.000Z' } },
+    })
+  })
+
+  test('is written when a value changes, and otherwise once a minute', async ($, on) => {
+    const w = world(on, [[limit('five_hour', 7, T0 + SPAN)], [limit('five_hour', 7, T0 + SPAN)], [limit('five_hour', 8, T0 + SPAN)]])
+    await request($)
+    await request($)
+    expect(w.fileWrites).toBe(1)
+    await request($)
+    expect(w.fileWrites).toBe(2)
+    await w.clock.advance(59_999)
+    await request($)
+    expect(w.fileWrites).toBe(2)
+    await w.clock.advance(1)
+    await request($)
+    expect(w.fileWrites).toBe(3)
+  })
+
+  test('does not stop requests, or leave a part behind, when it cannot be written', async ($, on) => {
+    const w = world(on, [[limit('five_hour', 7, T0 + SPAN)]])
+    w.failRename = true
+    await request($)
+    await request($)
+    expect(w.sent).toEqual([0, 0])
+    expect(w.files.size).toBe(0)
+    expect(w.toasts).toEqual([])
   })
 })
 
@@ -254,7 +313,7 @@ describe('no usage data', () => {
 
   test('does not hold API key logins on readings from other sessions', async ($, on) => {
     const w = world(on, [[]], 'api_key')
-    w.store.set('readings', { five_hour: { percentUsed: 99, resetsAt: T0 + SPAN, at: T0 - 1 } })
+    w.store.set('readings.v1', { five_hour: { percentUsed: 99, resetsAt: T0 + SPAN, at: T0 - 1 } })
     await request($)
     expect(w.sent).toEqual([0])
   })
@@ -294,8 +353,8 @@ describe('/gate', () => {
     await request($)
     await $.command.run(typed('relax 95'))
     await request($)
-    expect([...w.store.keys()]).toEqual(['readings'])
-    expect(JSON.stringify(w.store.get('readings')).includes('95')).toBe(false)
+    expect([...w.store.keys()]).toEqual(['readings.v1'])
+    expect(JSON.stringify(w.store.get('readings.v1')).includes('95')).toBe(false)
   })
 
   test('passes until the reset after release, then uses the normal threshold', async ($, on) => {

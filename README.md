@@ -52,6 +52,34 @@ Usage data comes with each response, so the first request of a session always go
 
 You can change the thresholds and the recheck interval in the plugin section of `/config`.
 
+## Usage file for other programs
+
+After a response, quota-gate writes the usage to `~/.local/state/quota-gate/claude-code.json`, so that other programs of the same user on the same machine can read it.
+
+```json
+{
+  "schemaVersion": 1,
+  "updatedAt": "2027-01-01T00:00:00.000Z",
+  "windows": {
+    "five_hour": {
+      "percentUsed": 7,
+      "resetsAt": "2027-01-01T04:40:00.000Z",
+      "observedAt": "2027-01-01T00:00:00.000Z"
+    }
+  }
+}
+```
+
+The weekly window is `seven_day`. A window without usage data is left out. The format is defined in [schema/usage.v1.schema.json](schema/usage.v1.schema.json).
+
+If you read this file:
+
+- Check `schemaVersion`, and do not use a version you do not know. It goes up when a field is removed, renamed, or changes meaning or unit.
+- Ignore fields you do not know. New ones can appear without a new version.
+- Treat a window as out of date once `resetsAt` has passed. Nothing updates the file while no session gets a response.
+
+The file is replaced in one step, so you never read half of it. It is written when a value changes, and otherwise at most once a minute per session. quota-gate itself never reads it, so editing it does not affect what is held. If you use several accounts on one machine, they all write to this one file.
+
 ## Limitations
 
 - It supports macOS and Linux only, because it waits with the `sleep` command.
@@ -79,6 +107,7 @@ With a real login, check these in order.
 
 ```sh
 claude plugin test
+node --test tests/schema.mjs   # needs Node.js 22.18 or later
 claude plugin validate .
 ```
 

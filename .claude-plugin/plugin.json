@@ -1,6 +1,6 @@
 {
   "name": "quota-gate",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "description": "Holds Claude Code when your subscription quota reaches a threshold, and continues when it resets.",
   "hooks": "./claude-code/hooks.json",
