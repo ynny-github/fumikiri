@@ -106,7 +106,7 @@ function person(on: On, answer: string | undefined): string[] {
 }
 
 const command = (args: string, kind: 'composer' | 'sdk' | 'scheduled-trigger' | 'peer') => ({
-  command: 'gate',
+  command: 'fumikiri',
   args,
   origin: { kind },
   presentation: { isFullscreen: false, columns: 80 },
@@ -319,27 +319,27 @@ describe('no usage data', () => {
   })
 })
 
-describe('/gate', () => {
+describe('/fumikiri', () => {
   const over = [[limit('five_hour', 92, T0 + SPAN)]]
 
-  test('continues a waiting request when a person relaxes the threshold', async ($, on) => {
+  test('continues a waiting request when a person raises the threshold', async ($, on) => {
     const w = world(on, over)
     await request($)
     w.onSleep = async n => {
-      if (n === 3) await $.command.run(typed('relax 95'))
+      if (n === 3) await $.command.run(typed('threshold 95'))
     }
     await request($)
     expect(w.sent[1]! < 60_000).toBe(true)
   })
 
-  test('rejects relax and release unless a person typed them', async ($, on) => {
+  test('rejects threshold and release unless a person typed them', async ($, on) => {
     const w = world(on, over)
     await request($)
     const answers: string[] = []
     w.onSleep = async n => {
       if (n > 2) return
       for (const kind of ['sdk', 'scheduled-trigger', 'peer'] as const) {
-        answers.push((await $.command.run(command(n === 1 ? 'relax 95' : 'release', kind))).text ?? '')
+        answers.push((await $.command.run(command(n === 1 ? 'threshold 95' : 'release', kind))).text ?? '')
       }
     }
     await request($)
@@ -348,10 +348,10 @@ describe('/gate', () => {
     expect(w.sent[1]! >= SPAN).toBe(true)
   })
 
-  test('does not write the relaxed threshold to the shared file', async ($, on) => {
+  test('does not write the session threshold to the shared file', async ($, on) => {
     const w = world(on, over)
     await request($)
-    await $.command.run(typed('relax 95'))
+    await $.command.run(typed('threshold 95'))
     await request($)
     expect([...w.store.keys()]).toEqual(['readings.v1'])
     expect(JSON.stringify(w.store.get('readings.v1')).includes('95')).toBe(false)
@@ -371,19 +371,19 @@ describe('/gate', () => {
     expect(w.sent[3]! >= 3 * SPAN).toBe(true)
   })
 
-  test('relax after release takes effect', async ($, on) => {
+  test('threshold after release takes effect', async ($, on) => {
     const w = world(on, over)
     await request($)
     await $.command.run(typed('release'))
-    await $.command.run(typed('relax 90'))
+    await $.command.run(typed('threshold 90'))
     await request($)
     expect(w.sent[1]! >= SPAN).toBe(true)
   })
 
-  test('release after relax takes effect', async ($, on) => {
+  test('release after threshold takes effect', async ($, on) => {
     const w = world(on, over)
     await request($)
-    await $.command.run(typed('relax 90'))
+    await $.command.run(typed('threshold 90'))
     await $.command.run(typed('release'))
     await request($)
     expect(w.sent).toEqual([0, 0])
@@ -393,7 +393,7 @@ describe('/gate', () => {
     const w = world(on, over)
     await request($)
     expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 80%)')
-    await $.command.run(typed('relax 95'))
+    await $.command.run(typed('threshold 95'))
     expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 95%)')
     await $.command.run(typed('release'))
     expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 95%)')
@@ -401,12 +401,12 @@ describe('/gate', () => {
     expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 80%)')
   })
 
-  test('relaxes one window at a time when it is named', async ($, on) => {
+  test('sets the threshold of one window at a time when it is named', async ($, on) => {
     const w = world(on, over)
     await request($)
-    expect((await $.command.run(typed('relax weekly 95'))).text).toMatch(/^The weekly threshold for this session is now 95%/)
+    expect((await $.command.run(typed('threshold weekly 95'))).text).toMatch(/^The weekly threshold for this session is now 95%/)
     expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 80%)')
-    await $.command.run(typed('relax 5h 95'))
+    await $.command.run(typed('threshold 5h 95'))
     expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 95%)')
     await request($)
     expect(w.sent).toEqual([0, 0])
@@ -415,7 +415,7 @@ describe('/gate', () => {
   test('restores the thresholds on reset', async ($, on) => {
     const w = world(on, over)
     await request($)
-    await $.command.run(typed('relax 95'))
+    await $.command.run(typed('threshold 95'))
     await $.command.run(typed('reset'))
     await request($)
     expect(w.sent[1]! >= SPAN).toBe(true)
@@ -426,7 +426,7 @@ describe('/gate', () => {
     await request($)
     const text = async (args: string) => (await $.command.run(typed(args))).text ?? ''
     expect(await text('')).toMatch(/5-hour 92% \(threshold 80%\)\nWaiting: 5-hour usage has reached the threshold/)
-    for (const bad of ['relax', 'relax abc', 'relax 0', 'relax 101', 'relax weekly 101']) expect(await text(bad)).toMatch(/from 1 to 100/)
-    for (const bad of ['stop', 'relax monthly 95', 'relax weekly 95 x', 'reset 95']) expect(await text(bad)).toMatch(/^Usage:/)
+    for (const bad of ['threshold', 'threshold abc', 'threshold 0', 'threshold 101', 'threshold weekly 101']) expect(await text(bad)).toMatch(/from 1 to 100/)
+    for (const bad of ['stop', 'relax 95', 'threshold monthly 95', 'threshold weekly 95 x', 'reset 95']) expect(await text(bad)).toMatch(/^Usage:/)
   })
 })
