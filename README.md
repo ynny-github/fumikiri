@@ -43,11 +43,12 @@ Usage data comes with each response, so the first request of a session always go
 | Input | Effect |
 | --- | --- |
 | `/gate` | Shows the usage and why the session is waiting |
-| `/gate relax 95` | Sets the thresholds of this session to 95% until each quota resets |
+| `/gate relax 95` | Sets both thresholds of this session to 95% until each quota resets |
+| `/gate relax weekly 95` | Sets only the weekly threshold of this session to 95% until it resets. `5-hour` (or `5h`) works the same |
 | `/gate reset` | Restores the normal thresholds |
 | `/gate release` | Stops holding this session until the quota it is waiting for resets |
 
-`relax`, `reset` and `release` work only when a person types them in that session. You can type them while it waits. If the question is on screen, choose "Wait until it resets" first. The last command wins: `relax` after `release` holds the session again at the relaxed threshold, and `release` after `relax` lets it through.
+`relax`, `reset` and `release` work only when a person types them in that session. You can type them while it waits. If the question is on screen, choose "Wait until it resets" first. The last command wins: `relax` after `release` holds the session again at the relaxed threshold, and `release` after `relax` lets it through. A command that names one window leaves the other as it was.
 
 You can change the thresholds and the recheck interval in the plugin section of `/config`.
 

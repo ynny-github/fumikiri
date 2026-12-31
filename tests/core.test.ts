@@ -46,20 +46,25 @@ test('newest keeps the later reading for each window, and the second of two at t
 describe('relax and release', () => {
   const readings = { five_hour: reading(92, 100), seven_day: reading(40, 500) }
   test('relaxing lasts until each window resets', () => {
-    const o = relax(limits, readings, 95, 0)
+    const o = relax(noOverride, limits, readings, 95, 0)
     expect(effectiveLimits(limits, o)).toEqual({ five_hour: 95, seven_day: 95 })
     expect(effectiveLimits(limits, refresh(o, readings, 100))).toEqual({ five_hour: 80, seven_day: 95 })
     expect(effectiveLimits(limits, refresh(o, readings, 500))).toEqual(limits)
   })
   test('relaxing before a reading arrives still ends at the reset', () => {
-    const o = refresh(relax(limits, {}, 95, 0), readings, 10)
+    const o = refresh(relax(noOverride, limits, {}, 95, 0), readings, 10)
     expect(effectiveLimits(limits, refresh(o, {}, 100))).toEqual({ five_hour: 80, seven_day: 95 })
   })
   test('the last of relax and release wins', () => {
     const released = release(noOverride, readings, ['five_hour'], 0)
-    expect(effectiveLimits(limits, relax(limits, readings, 95, 0))).toEqual({ five_hour: 95, seven_day: 95 })
-    const relaxed = relax(limits, readings, 95, 0)
+    expect(effectiveLimits(limits, relax(released, limits, readings, 95, 0))).toEqual({ five_hour: 95, seven_day: 95 })
+    const relaxed = relax(noOverride, limits, readings, 95, 0)
     expect(effectiveLimits(limits, release(relaxed, readings, ['five_hour'], 0))).toEqual({ seven_day: 95 })
+  })
+  test('relaxing one window leaves the other as it was', () => {
+    const o = relax(release(noOverride, readings, ['five_hour'], 0), limits, readings, 95, 0, ['seven_day'])
+    expect(effectiveLimits(limits, o)).toEqual({ seven_day: 95 })
+    expect(effectiveLimits(limits, relax(o, limits, readings, 85, 0, ['five_hour']))).toEqual({ five_hour: 85, seven_day: 95 })
   })
   test('only a released window loses its threshold until the reset', () => {
     const o = release(noOverride, readings, ['five_hour'], 0)

@@ -3,7 +3,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { decide, newest, type Decision, type Limits, type Reading, type Readings } from '../core/decide.ts'
 import { effectiveLimits, noOverride, refresh, relax, release, type Override } from '../core/override.ts'
-import { STOP, STOPPED, WAIT, askText, usageText, waitText } from './text.ts'
+import { STOP, STOPPED, WAIT, askText, kindOf, nameOf, usageText, waitText } from './text.ts'
 
 const STORE_KEY = 'readings'
 
@@ -191,8 +191,10 @@ async function waitForQuota($: EngineInterface, signal: AbortSignal, canAsk: boo
   }
 }
 
+const USAGE = 'Usage: /gate, /gate relax 95, /gate relax weekly 95, /gate relax 5-hour 95, /gate reset, /gate release'
+
 async function runCommand($: EngineInterface, args: string, byPerson: boolean): Promise<string> {
-  const [verb = '', value = '', ...rest] = args.trim().split(/\s+/)
+  const [verb = '', ...rest] = args.trim().split(/\s+/)
   await loadShared($)
   const now = await $.clock.now()
   const decision = decideNow(now)
@@ -202,16 +204,20 @@ async function runCommand($: EngineInterface, args: string, byPerson: boolean): 
   }
 
   if (verb === '') return status()
-  if (!['relax', 'reset', 'release'].includes(verb) || rest.length > 0 || (verb !== 'relax' && value !== '')) {
-    return 'Usage: /gate, /gate relax 95, /gate reset, /gate release'
-  }
+  if (!['relax', 'reset', 'release'].includes(verb) || (verb !== 'relax' && rest.length > 0) || rest.length > 2) return USAGE
   if (!byPerson) return 'Only a person typing in this session can do that'
 
   if (verb === 'relax') {
+    // `relax 95` for every window, or `relax weekly 95` for one.
+    const [first = '', second] = rest
+    const kind = second === undefined ? undefined : kindOf(first)
+    if (second !== undefined && kind === undefined) return USAGE
+    const value = second ?? first
     const percent = Number(value)
     if (value === '' || !(percent >= 1 && percent <= 100)) return 'The threshold must be a number from 1 to 100. Example: /gate relax 95'
-    override = relax(limits, readings, percent, now)
-    return `Thresholds for this session are now ${percent}% until each window resets\n${status()}`
+    override = relax(override, limits, readings, percent, now, kind === undefined ? Object.keys(limits) : [kind])
+    const changed = kind === undefined ? 'Thresholds for this session are' : `The ${nameOf(kind)} threshold for this session is`
+    return `${changed} now ${percent}% until the window resets\n${status()}`
   }
   if (verb === 'reset') {
     override = noOverride
@@ -239,7 +245,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'gate',
       description: 'Show quota usage. Use relax, reset or release to change how this session waits',
-      argumentHint: '[relax 95 | reset | release]',
+      argumentHint: '[relax [5-hour|weekly] 95 | reset | release]',
       immediate: true,
     })
     return started

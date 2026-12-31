@@ -331,6 +331,17 @@ describe('/gate', () => {
     expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 80%)')
   })
 
+  test('relaxes one window at a time when it is named', async ($, on) => {
+    const w = world(on, over)
+    await request($)
+    expect((await $.command.run(typed('relax weekly 95'))).text).toMatch(/^The weekly threshold for this session is now 95%/)
+    expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 80%)')
+    await $.command.run(typed('relax 5h 95'))
+    expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 95%)')
+    await request($)
+    expect(w.sent).toEqual([0, 0])
+  })
+
   test('restores the thresholds on reset', async ($, on) => {
     const w = world(on, over)
     await request($)
@@ -345,7 +356,7 @@ describe('/gate', () => {
     await request($)
     const text = async (args: string) => (await $.command.run(typed(args))).text ?? ''
     expect(await text('')).toMatch(/5-hour 92% \(threshold 80%\)\nWaiting: 5-hour usage has reached the threshold/)
-    for (const bad of ['relax', 'relax abc', 'relax 0', 'relax 101']) expect(await text(bad)).toMatch(/from 1 to 100/)
-    expect(await text('stop')).toMatch(/Usage:/)
+    for (const bad of ['relax', 'relax abc', 'relax 0', 'relax 101', 'relax weekly 101']) expect(await text(bad)).toMatch(/from 1 to 100/)
+    for (const bad of ['stop', 'relax monthly 95', 'relax weekly 95 x', 'reset 95']) expect(await text(bad)).toMatch(/^Usage:/)
   })
 })
