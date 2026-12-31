@@ -7,7 +7,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 export const WAIT = 'Wait until it resets'
 export const STOP = 'Stop and return to the prompt'
-export const STOPPED = 'quota-gate stopped here without sending the request. To pick up where you left off, type "continue".'
+export const STOPPED = 'fumikiri stopped here without sending the request. To pick up where you left off, type "continue".'
 
 export const nameOf = (kind: string): string => NAMES[kind] ?? kind
 

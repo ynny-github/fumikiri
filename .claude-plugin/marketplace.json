@@ -1,6 +1,7 @@
 {
-  "name": "quota-gate",
-  "description": "Holds Claude Code when your subscription quota reaches a threshold, and continues when it resets.",
+  "name": "fumikiri",
+  "description": "Pauses Claude Code before you hit a usage limit, and resumes when the quota resets.",
   "owner": { "name": "Yuya Nagai", "url": "https://github.com/ynny-github" },
-  "plugins": [{ "name": "quota-gate", "source": "./claude-code" }]
+  "plugins": [{ "name": "fumikiri", "source": "./claude-code" }],
+  "renames": { "quota-gate": "fumikiri" }
 }

@@ -92,7 +92,7 @@ async function publish($: EngineInterface): Promise<void> {
   try {
     const home = await $.env.get('HOME')
     if (!home) return
-    const path = `${home}/.local/state/quota-gate/claude-code.json`
+    const path = `${home}/.local/state/fumikiri/claude-code.json`
     const part = `${path}.${crypto.randomUUID()}.tmp`
     try {
       await $.fs.write(part, `${JSON.stringify(file, null, 2)}\n`)

@@ -241,7 +241,7 @@ describe('waiting', () => {
 })
 
 describe('usage file', () => {
-  const path = '/home/me/.local/state/quota-gate/claude-code.json'
+  const path = '/home/me/.local/state/fumikiri/claude-code.json'
 
   test('is written for other programs, with nothing left beside it', async ($, on) => {
     const w = world(on, [[limit('five_hour', 7, T0 + SPAN)]])
