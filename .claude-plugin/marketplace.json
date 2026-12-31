@@ -1,5 +1,6 @@
 {
   "name": "quota-gate",
-  "owner": { "name": "ynny-github" },
+  "description": "Holds Claude Code when your subscription quota reaches a threshold, and continues when it resets.",
+  "owner": { "name": "ynny-github", "url": "https://github.com/ynny-github" },
   "plugins": [{ "name": "quota-gate", "source": "./claude-code" }]
 }

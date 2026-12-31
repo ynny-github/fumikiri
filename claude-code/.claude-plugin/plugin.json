@@ -2,6 +2,10 @@
   "name": "quota-gate",
   "version": "0.3.0",
   "license": "MIT",
+  "author": {
+    "name": "ynny-github",
+    "url": "https://github.com/ynny-github"
+  },
   "description": "Holds Claude Code when your subscription quota reaches a threshold, and continues when it resets.",
   "hooks": "./hooks.json",
   "userConfig": {
