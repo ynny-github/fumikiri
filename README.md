@@ -56,7 +56,7 @@ You can change the thresholds and the recheck interval in the plugin section of 
 
 - It supports macOS and Linux only, because it waits with the `sleep` command.
 - It does not stop a response that is already streaming. With parallel work, usage can go slightly over the threshold.
-- If the mod fails to load, nothing is held. It is running if you see a `quota-gate` line at the bottom of the screen.
+- If the mod fails to load, nothing is held. It is running if you see its line at the bottom of the screen, which appears when the session starts: the usage other sessions on this machine have reported, or `No usage data yet`.
 - It cannot stop an agent from working around it, for example by sending keys to the screen, editing the settings or the shared file, or disabling the mod.
 - It cannot watch model-specific weekly quotas, because mods do not receive them.
 

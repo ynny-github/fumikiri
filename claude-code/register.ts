@@ -248,6 +248,9 @@ export const register: Register = (on, options) => {
       argumentHint: '[relax [5-hour|weekly] 95 | reset | release]',
       immediate: true,
     })
+    // Show the line at the bottom of the screen from the start, with what other sessions have used.
+    await loadShared($)
+    await showStatus($)
     return started
   })
 

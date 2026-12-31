@@ -195,6 +195,17 @@ describe('waiting', () => {
     expect(w.sent).toEqual([0, 0])
   })
 
+  test('shows the line at the bottom of the screen from the start', async ($, on) => {
+    const w = world(on, [[]])
+    on('session.start', (_$, e) => ({ cwd: e.cwd }))
+    on('command.register', (_$, e) => ({ value: { command: e.name } }))
+    await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+    expect(w.statuses.at(-1)).toBe('No usage data yet')
+    w.store.set('readings', { five_hour: { percentUsed: 42, resetsAt: T0 + SPAN, at: T0 - 1 } })
+    await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+    expect(w.statuses.at(-1)).toBe('5-hour 42% (threshold 80%)')
+  })
+
   test('waits on a reading from another session', async ($, on) => {
     const w = world(on, [[limit('five_hour', 10, T0 + 5 * SPAN)]])
     w.store.set('readings', { five_hour: { percentUsed: 90, resetsAt: T0 + SPAN, at: T0 - 1 } })
