@@ -3,9 +3,14 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { decide, newest, type Decision, type Limits, type Reading, type Readings } from '../core/decide.ts'
 import { effectiveLimits, noOverride, refresh, relax, release, type Override } from '../core/override.ts'
+import { dueWrite, usageFile, type Written } from '../core/usage-file.ts'
 import { STOP, STOPPED, WAIT, askText, kindOf, nameOf, usageText, waitText } from './text.ts'
 
-const STORE_KEY = 'readings'
+/**
+ * Where sessions share readings. The version is in the key because sessions of different versions run side by
+ * side: each reads and writes only the format it knows. Raise it whenever the format of a reading changes.
+ */
+const STORE_KEY = 'readings.v1'
 
 /**
  * How often to check again while waiting. Each check uses about 1 ms of the mod's own time, which is
@@ -25,6 +30,7 @@ let missingReleased = false
 let override: Override = noOverride
 let exempt: boolean | undefined
 let shown = ''
+let written: Written | undefined
 
 /** Wakes sleeping waits, so that /gate commands and Esc take effect at once. */
 const sleepers = new Set<() => void>()
@@ -75,6 +81,30 @@ async function share($: EngineInterface): Promise<void> {
   }
 }
 
+/** Writes the file that other programs read. It is moved into place, so that they never see half of it. */
+async function publish($: EngineInterface): Promise<void> {
+  const now = await $.clock.now()
+  const file = usageFile(readings, now)
+  const due = dueWrite(file, written, now)
+  if (due === undefined) return
+  // Set before writing, so that parallel requests do not write the same thing, and a failure is not retried at once.
+  written = due
+  try {
+    const home = await $.env.get('HOME')
+    if (!home) return
+    const path = `${home}/.local/state/quota-gate/claude-code.json`
+    const part = `${path}.${crypto.randomUUID()}.tmp`
+    try {
+      await $.fs.write(part, `${JSON.stringify(file, null, 2)}\n`)
+      await $.fs.rename(part, path)
+    } catch {
+      await $.fs.remove(part)
+    }
+  } catch {
+    // Holding requests does not depend on this file.
+  }
+}
+
 /**
  * Records the usage that came with a response. A request that got no response (`answered` false) may still
  * have brought new usage: a refusal at the limit comes with the usage that caused it. Without a response, a
@@ -99,6 +129,7 @@ async function record($: EngineInterface, answered: boolean): Promise<void> {
   missingReleased = false
   readings = newest(readings, got)
   await share($)
+  await publish($)
 }
 
 /**

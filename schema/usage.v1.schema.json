@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "quota-gate usage file, version 1",
+  "description": "Usage of a tool's subscription quota. Readers should ignore fields they do not know.",
+  "type": "object",
+  "required": ["schemaVersion", "updatedAt", "windows"],
+  "properties": {
+    "schemaVersion": {
+      "description": "Raised when a field is removed, renamed, or changes meaning or unit. Do not use a file with a version you do not know.",
+      "const": 1
+    },
+    "updatedAt": { "description": "When the file was written, in UTC.", "type": "string", "format": "date-time" },
+    "windows": {
+      "description": "One entry per quota window that has usage data. Claude Code has five_hour and seven_day.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["percentUsed", "resetsAt", "observedAt"],
+        "properties": {
+          "percentUsed": { "description": "How much of the window is used, in percent.", "type": "number", "minimum": 0 },
+          "resetsAt": { "description": "When the window resets, in UTC. After this time the entry is out of date.", "type": "string", "format": "date-time" },
+          "observedAt": { "description": "When the tool reported this usage, in UTC.", "type": "string", "format": "date-time" }
+        }
+      }
+    }
+  }
+}
