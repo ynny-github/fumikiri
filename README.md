@@ -65,7 +65,7 @@ You can change the thresholds and the recheck interval in the plugin section of 
 
 ## Usage file for other programs
 
-After a response, fumikiri writes the usage to `~/.local/state/fumikiri/claude-code.json`, so that other programs of the same user on the same machine can read it.
+After a response, fumikiri writes the usage to `~/.local/state/fumikiri/claude-code.json`, so that other programs of the same user on the same machine can read it. On Windows the file is `%LOCALAPPDATA%\fumikiri\claude-code.json`.
 
 ```json
 {
@@ -93,7 +93,7 @@ The file is replaced in one step, so you never read half of it. It is written wh
 
 ## Limitations
 
-- It supports macOS and Linux only, because it waits with the `sleep` command.
+- Windows support has not been tried on a real Windows machine yet. There it waits with PowerShell's `Start-Sleep` instead of the `sleep` command, and starts a PowerShell process for each check.
 - It does not stop a response that is already streaming. With parallel work, usage can go slightly over the threshold.
 - If the mod fails to load, nothing is held. It is running if you see its line at the bottom of the screen, which appears when the session starts: the usage other sessions on this machine have reported, or `No usage data yet`.
 - It cannot stop an agent from working around it, for example by sending keys to the screen, editing the settings or the shared file, or disabling the mod.
