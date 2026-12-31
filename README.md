@@ -9,31 +9,46 @@ Claude Code is the first supported tool. The decision logic is separate from the
 - `core/`: decides whether to pass or wait, from the usage, the threshold and the reset time
 - `claude-code/`: the mod for Claude Code
 
+## Installation
+
+At the prompt of a Claude Code session in a terminal:
+
+```
+/plugin install quota-gate --marketplace ynny-github/quota-gate
+```
+
+Answer `y` to add the marketplace, then choose a scope. The mod is active in that session at once, and in every session started afterwards. From a shell, `claude plugin install quota-gate --marketplace ynny-github/quota-gate` does the same. In the desktop app, where `/plugin` does not run, click + next to the prompt box, then Plugins, Add marketplace with `ynny-github/quota-gate`, then Add plugin.
+
+To run it from a checkout instead, start Claude Code with `claude --plugin-dir /path/to/quota-gate`.
+
+It needs Claude Code 2.1.275 or later.
+
 ## How it works
 
-Right before each model request, quota-gate checks the usage. If the 5-hour quota has reached 80% or the weekly quota has reached 90%, it holds the request. This applies to interactive sessions, `claude -p`, subagents and compaction (both `/compact` and automatic).
+Right before each model request, quota-gate checks the usage. If the 5-hour quota has reached 80% or the weekly quota has reached 90%, it holds the request. This applies to interactive sessions, `claude -p`, subagents and compaction (both `/compact` and automatic). It does not hold `/btw` or the naming of the session title: those requests do not go through the step it watches.
 
 In an interactive session, it asks what to do when a threshold is reached.
 
 - **Wait until it resets:** continues from the same place after the reset. Leaving the question unanswered or closing it with Esc also waits.
 - **Stop and return to the prompt:** stops without sending the request and gives the prompt back. If you ask for something again before the reset, it asks again.
 
-`claude -p`, subagents and compaction wait without asking.
+`claude -p`, subagents and compaction wait without asking. `claude -p` prints nothing while it waits: it looks paused until the quota resets.
 
-While waiting, it checks every 10 seconds whether the quota has reset, and every 30 seconds after the first 10 minutes. Esc stops the wait, but your next request is held again until the reset.
+While waiting, it checks whether the quota has reset every 10 seconds for the first 10 minutes, every 30 seconds for the rest of the first hour, and every 5 minutes after that. The wait ends at the reset time either way, and `/gate` commands and Esc take effect at once. Esc stops the wait, but your next request is held again until the reset.
 
-Usage data comes with each response, so the first request of a session always goes through. If a subscription login gets no usage data, requests are held and one is let through every 10 minutes to check again. Logins that do not use a subscription quota, such as API keys, are never held.
+Usage data comes with each response, so the first request of a session always goes through. A request that is refused because the quota ran out also brings usage data, so the next request waits for the reset. If a subscription login gets no usage data, requests are held and one is let through every 10 minutes to check again. Logins that do not use a subscription quota are never held: an API key set directly or through an `apiKeyHelper`, an Anthropic Console account (`claude auth login --console`), and Bedrock, Vertex and Foundry.
 
 ## Commands
 
 | Input | Effect |
 | --- | --- |
 | `/gate` | Shows the usage and why the session is waiting |
-| `/gate relax 95` | Sets the thresholds of this session to 95% until each quota resets |
+| `/gate relax 95` | Sets both thresholds of this session to 95% until each quota resets |
+| `/gate relax weekly 95` | Sets only the weekly threshold of this session to 95% until it resets. `5-hour` (or `5h`) works the same |
 | `/gate reset` | Restores the normal thresholds |
 | `/gate release` | Stops holding this session until the quota it is waiting for resets |
 
-`relax`, `reset` and `release` work only when a person types them in that session. You can type them while it waits. If the question is on screen, choose "Wait until it resets" first.
+`relax`, `reset` and `release` work only when a person types them in that session. You can type them while it waits. If the question is on screen, choose "Wait until it resets" first. The last command wins: `relax` after `release` holds the session again at the relaxed threshold, and `release` after `relax` lets it through. A command that names one window leaves the other as it was.
 
 You can change the thresholds and the recheck interval in the plugin section of `/config`.
 
@@ -41,7 +56,7 @@ You can change the thresholds and the recheck interval in the plugin section of 
 
 - It supports macOS and Linux only, because it waits with the `sleep` command.
 - It does not stop a response that is already streaming. With parallel work, usage can go slightly over the threshold.
-- If the mod fails to load, nothing is held. It is running if you see a `quota-gate` line at the bottom of the screen.
+- If the mod fails to load, nothing is held. It is running if you see its line at the bottom of the screen, which appears when the session starts: the usage other sessions on this machine have reported, or `No usage data yet`.
 - It cannot stop an agent from working around it, for example by sending keys to the screen, editing the settings or the shared file, or disabling the mod.
 - It cannot watch model-specific weekly quotas, because mods do not receive them.
 

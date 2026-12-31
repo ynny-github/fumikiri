@@ -1,4 +1,4 @@
-import type { On, SessionRateLimit } from 'claude-code'
+import type { On, SessionRateLimit, TurnStopReason } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 import { STOP, STOPPED, WAIT } from '../claude-code/text.ts'
 
@@ -20,6 +20,10 @@ function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai') 
     store: new Map<string, unknown>(),
     sent: [] as number[],
     toasts: [] as string[],
+    /** Every line pinned at the bottom of the screen, in order. */
+    statuses: [] as string[],
+    /** How the next responses end. Null stands for a request that got no response. */
+    stopReason: 'end_turn' as TurnStopReason,
     /** What happens while waiting. Called on every sleep with the number of sleeps so far. */
     onSleep: async (_count: number): Promise<void> => {},
     sleeps: 0,
@@ -31,7 +35,10 @@ function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai') 
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
-  on('ui.status', () => ({ value: undefined }))
+  on('ui.status', (_$, e) => {
+    w.statuses.push(e.text ?? '')
+    return { value: undefined }
+  })
   on('ui.toast', (_$, e) => {
     w.toasts.push(e.text)
     return { value: undefined }
@@ -50,6 +57,7 @@ function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai') 
   on('turn.step', async function* (_$, e) {
     w.sent.push(clock.now() - T0)
     current = replies[Math.min(w.sent.length, replies.length) - 1] ?? []
+    if (w.stopReason === null) return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: null }
     yield { kind: 'text', index: 0, text: 'ok' }
     return { turnId: e.turnId, index: e.index, answer: 'ok', toolUses: [], stopReason: 'end_turn', usage: null }
   })
@@ -103,7 +111,7 @@ describe('waiting', () => {
     expect(w.sent[2]! >= 2 * SPAN).toBe(true)
   })
 
-  test('holds compaction too', async ($, on) => {
+  test('holds compaction too, and shows the usage again afterwards', async ($, on) => {
     const w = world(on, [[limit('five_hour', 92, T0 + SPAN)]])
     const messages = [{ role: 'user' as const, text: 'x', toolUses: [] }]
     let compactedAt = -1
@@ -114,6 +122,40 @@ describe('waiting', () => {
     await request($)
     await $.session.compact({ trigger: 'auto', messages })
     expect(compactedAt >= SPAN).toBe(true)
+    expect(w.statuses.some(s => s.startsWith('Waiting'))).toBe(true)
+    expect(w.statuses.at(-1)).toBe('No usage data yet')
+  })
+
+  test('holds the next request after a refusal at the limit, and tells other sessions', async ($, on) => {
+    const w = world(on, [[limit('five_hour', 50, T0 + SPAN)], [limit('five_hour', 100, T0 + SPAN)]])
+    await request($)
+    w.stopReason = null
+    await request($)
+    expect(w.sent).toEqual([0, 0])
+    expect((w.store.get('readings') as { five_hour: { percentUsed: number } }).five_hour.percentUsed).toBe(100)
+    w.stopReason = 'end_turn'
+    await request($)
+    expect(w.sent[2]! >= SPAN).toBe(true)
+  })
+
+  test('does not take the old usage for new when a request got no response', async ($, on) => {
+    const w = world(on, [[limit('five_hour', 50, T0 + SPAN)]])
+    await request($)
+    await w.clock.advance(1000)
+    w.stopReason = null
+    await request($)
+    expect((w.store.get('readings') as { five_hour: { at: number } }).five_hour.at).toBe(T0)
+  })
+
+  test('a 7-day wait takes few enough checks to fit the time the hook may use', { timeoutMs: 120_000 }, async ($, on) => {
+    const week = 7 * 24 * 3_600_000
+    const w = world(on, [[limit('seven_day', 95, T0 + week)], [limit('seven_day', 1, T0 + 2 * week)]])
+    await request($)
+    await request($)
+    expect(w.sent[1]).toBe(week)
+    // Each check costs about 1 ms of the hook's own time, and a build may allow 10 s in all.
+    expect(w.sleeps < 2500).toBe(true)
+    expect(w.toasts).toEqual([])
   })
 
   test('returns without sending when stop is chosen, and asks again next time', async ($, on) => {
@@ -153,6 +195,17 @@ describe('waiting', () => {
     expect(w.sent).toEqual([0, 0])
   })
 
+  test('shows the line at the bottom of the screen from the start', async ($, on) => {
+    const w = world(on, [[]])
+    on('session.start', (_$, e) => ({ cwd: e.cwd }))
+    on('command.register', (_$, e) => ({ value: { command: e.name } }))
+    await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+    expect(w.statuses.at(-1)).toBe('No usage data yet')
+    w.store.set('readings', { five_hour: { percentUsed: 42, resetsAt: T0 + SPAN, at: T0 - 1 } })
+    await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+    expect(w.statuses.at(-1)).toBe('5-hour 42% (threshold 80%)')
+  })
+
   test('waits on a reading from another session', async ($, on) => {
     const w = world(on, [[limit('five_hour', 10, T0 + 5 * SPAN)]])
     w.store.set('readings', { five_hour: { percentUsed: 90, resetsAt: T0 + SPAN, at: T0 - 1 } })
@@ -184,8 +237,17 @@ describe('no usage data', () => {
     expect(w.sent[2]! - w.sent[1]! >= 50_000).toBe(true)
   })
 
-  test('does not hold API key logins', async ($, on) => {
-    const w = world(on, [[]], 'api_key')
+  for (const method of ['api_key', 'api_key_helper', 'console']) {
+    test(`does not hold ${method} logins`, async ($, on) => {
+      const w = world(on, [[]], method)
+      for (let i = 0; i < 3; i++) await request($)
+      expect(w.sent).toEqual([0, 0, 0])
+    })
+  }
+
+  test('does not start holding when a request got no response', async ($, on) => {
+    const w = world(on, [[]])
+    w.stopReason = null
     for (let i = 0; i < 3; i++) await request($)
     expect(w.sent).toEqual([0, 0, 0])
   })
@@ -250,6 +312,47 @@ describe('/gate', () => {
     expect(w.sent[3]! >= 3 * SPAN).toBe(true)
   })
 
+  test('relax after release takes effect', async ($, on) => {
+    const w = world(on, over)
+    await request($)
+    await $.command.run(typed('release'))
+    await $.command.run(typed('relax 90'))
+    await request($)
+    expect(w.sent[1]! >= SPAN).toBe(true)
+  })
+
+  test('release after relax takes effect', async ($, on) => {
+    const w = world(on, over)
+    await request($)
+    await $.command.run(typed('relax 90'))
+    await $.command.run(typed('release'))
+    await request($)
+    expect(w.sent).toEqual([0, 0])
+  })
+
+  test('updates the line at the bottom of the screen after a command', async ($, on) => {
+    const w = world(on, over)
+    await request($)
+    expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 80%)')
+    await $.command.run(typed('relax 95'))
+    expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 95%)')
+    await $.command.run(typed('release'))
+    expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 95%)')
+    await $.command.run(typed('reset'))
+    expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 80%)')
+  })
+
+  test('relaxes one window at a time when it is named', async ($, on) => {
+    const w = world(on, over)
+    await request($)
+    expect((await $.command.run(typed('relax weekly 95'))).text).toMatch(/^The weekly threshold for this session is now 95%/)
+    expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 80%)')
+    await $.command.run(typed('relax 5h 95'))
+    expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 95%)')
+    await request($)
+    expect(w.sent).toEqual([0, 0])
+  })
+
   test('restores the thresholds on reset', async ($, on) => {
     const w = world(on, over)
     await request($)
@@ -264,7 +367,7 @@ describe('/gate', () => {
     await request($)
     const text = async (args: string) => (await $.command.run(typed(args))).text ?? ''
     expect(await text('')).toMatch(/5-hour 92% \(threshold 80%\)\nWaiting: 5-hour usage has reached the threshold/)
-    for (const bad of ['relax', 'relax abc', 'relax 0', 'relax 101']) expect(await text(bad)).toMatch(/from 1 to 100/)
-    expect(await text('stop')).toMatch(/Usage:/)
+    for (const bad of ['relax', 'relax abc', 'relax 0', 'relax 101', 'relax weekly 101']) expect(await text(bad)).toMatch(/from 1 to 100/)
+    for (const bad of ['stop', 'relax monthly 95', 'relax weekly 95 x', 'reset 95']) expect(await text(bad)).toMatch(/^Usage:/)
   })
 })

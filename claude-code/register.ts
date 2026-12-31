@@ -3,15 +3,18 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { decide, newest, type Decision, type Limits, type Reading, type Readings } from '../core/decide.ts'
 import { effectiveLimits, noOverride, refresh, relax, release, type Override } from '../core/override.ts'
-import { STOP, STOPPED, WAIT, askText, usageText, waitText } from './text.ts'
+import { STOP, STOPPED, WAIT, askText, kindOf, nameOf, usageText, waitText } from './text.ts'
 
 const STORE_KEY = 'readings'
 
 /**
  * How often to check again while waiting. Each check uses about 1 ms of the mod's own time, which is
- * capped at 40 s, so long waits poll less often. A 7-day wait for the weekly window still fits.
+ * capped at 10 s per request (40 s in builds without a JIT), so long waits poll less often. A 7-day wait
+ * for the weekly window takes about 2,200 checks this way, which fits several times over. Checking every
+ * 30 s would take about 20,000 checks, and a 10 s cap could run out. Commands and Esc wake the wait at
+ * once, and the sleep never lasts past the reset, so the interval delays nothing else.
  */
-const pollMs = (waited: number): number => (waited < 600_000 ? 10_000 : 30_000)
+const pollMs = (waited: number): number => (waited < 600_000 ? 10_000 : waited < 3_600_000 ? 30_000 : 300_000)
 
 // Relaxed and released thresholds live in memory only. In a file, another agent could change them.
 let limits: Limits = { five_hour: 80, seven_day: 90 }
@@ -53,11 +56,11 @@ function validReadings(value: unknown, now: number): Readings {
   return valid
 }
 
-/** Loads readings that reached other sessions on this machine. */
+/** Loads readings that reached other sessions on this machine. Of two at the same time, this session's own stays. */
 async function loadShared($: EngineInterface): Promise<void> {
   try {
     const shared = await $.store.get(STORE_KEY)
-    readings = newest(readings, validReadings(shared, await $.clock.now()))
+    readings = newest(validReadings(shared, await $.clock.now()), readings)
   } catch {
     // Without sharing, this session still has its own readings.
   }
@@ -72,16 +75,24 @@ async function share($: EngineInterface): Promise<void> {
   }
 }
 
-/** Records the usage that came with a response. */
-async function record($: EngineInterface): Promise<void> {
+/**
+ * Records the usage that came with a response. A request that got no response (`answered` false) may still
+ * have brought new usage: a refusal at the limit comes with the usage that caused it. Without a response, a
+ * reading equal to the one already held is the old one again, so it is not stamped as new, and no usage
+ * data says nothing about whether the login has any.
+ */
+async function record($: EngineInterface, answered: boolean): Promise<void> {
   const at = await $.clock.now()
   const got: Readings = {}
   for (const w of (await $.session.usage()).rateLimits) {
     const resetsAt = Date.parse(w.resetsAt ?? '')
-    if (limits[w.kind] !== undefined && resetsAt > at) got[w.kind] = { percentUsed: w.percentUsed, resetsAt, at }
+    if (limits[w.kind] === undefined || !(resetsAt > at)) continue
+    const held = readings[w.kind]
+    if (!answered && held !== undefined && held.percentUsed === w.percentUsed && held.resetsAt === resetsAt) continue
+    got[w.kind] = { percentUsed: w.percentUsed, resetsAt, at }
   }
   if (Object.keys(got).length === 0) {
-    missingSince = at
+    if (answered) missingSince = at
     return
   }
   missingSince = undefined
@@ -90,13 +101,20 @@ async function record($: EngineInterface): Promise<void> {
   await share($)
 }
 
+/**
+ * Logins that bill API usage instead of a subscription: an API key, set directly or by an `apiKeyHelper`,
+ * and an Anthropic Console account (`claude auth login --console`).
+ */
+const API_BILLED_METHODS = ['api_key', 'api_key_helper', 'console']
+
 /** Whether this login does not use the subscription quota. True only when that is certain. */
 async function isExempt($: EngineInterface): Promise<boolean> {
   if (exempt !== undefined) return exempt
   try {
     const { stdout } = await $.process.run(['claude', 'auth', 'status'], { timeoutMs: 10_000 })
     const status = JSON.parse(stdout) as { authMethod?: string; apiProvider?: string }
-    exempt = status.authMethod === 'api_key' || (status.apiProvider !== undefined && status.apiProvider !== 'firstParty')
+    exempt =
+      API_BILLED_METHODS.includes(status.authMethod ?? '') || (status.apiProvider !== undefined && status.apiProvider !== 'firstParty')
   } catch {
     exempt = false
   }
@@ -127,6 +145,13 @@ function show($: EngineInterface, text: string): void {
   if (text === shown) return
   shown = text
   $.ui.status(text)
+}
+
+/** Shows the usage, or what a wait that is still going on is waiting for. */
+async function showStatus($: EngineInterface): Promise<void> {
+  const now = await $.clock.now()
+  const waiting = sleepers.size > 0 ? waitText(decideNow(now)) : ''
+  show($, waiting || usageText(readings, effectiveLimits(limits, override), now))
 }
 
 /** Asks whether to wait or stop. Waits if nobody can answer or nothing is chosen. */
@@ -169,8 +194,10 @@ async function waitForQuota($: EngineInterface, signal: AbortSignal, canAsk: boo
   }
 }
 
+const USAGE = 'Usage: /gate, /gate relax 95, /gate relax weekly 95, /gate relax 5-hour 95, /gate reset, /gate release'
+
 async function runCommand($: EngineInterface, args: string, byPerson: boolean): Promise<string> {
-  const [verb = '', value = '', ...rest] = args.trim().split(/\s+/)
+  const [verb = '', ...rest] = args.trim().split(/\s+/)
   await loadShared($)
   const now = await $.clock.now()
   const decision = decideNow(now)
@@ -180,16 +207,20 @@ async function runCommand($: EngineInterface, args: string, byPerson: boolean): 
   }
 
   if (verb === '') return status()
-  if (!['relax', 'reset', 'release'].includes(verb) || rest.length > 0 || (verb !== 'relax' && value !== '')) {
-    return 'Usage: /gate, /gate relax 95, /gate reset, /gate release'
-  }
+  if (!['relax', 'reset', 'release'].includes(verb) || (verb !== 'relax' && rest.length > 0) || rest.length > 2) return USAGE
   if (!byPerson) return 'Only a person typing in this session can do that'
 
   if (verb === 'relax') {
+    // `relax 95` for every window, or `relax weekly 95` for one.
+    const [first = '', second] = rest
+    const kind = second === undefined ? undefined : kindOf(first)
+    if (second !== undefined && kind === undefined) return USAGE
+    const value = second ?? first
     const percent = Number(value)
     if (value === '' || !(percent >= 1 && percent <= 100)) return 'The threshold must be a number from 1 to 100. Example: /gate relax 95'
-    override = relax(override, limits, readings, percent, now)
-    return `Thresholds for this session are now ${percent}% until each window resets\n${status()}`
+    override = relax(override, limits, readings, percent, now, kind === undefined ? Object.keys(limits) : [kind])
+    const changed = kind === undefined ? 'Thresholds for this session are' : `The ${nameOf(kind)} threshold for this session is`
+    return `${changed} now ${percent}% until the window resets\n${status()}`
   }
   if (verb === 'reset') {
     override = noOverride
@@ -217,23 +248,26 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'gate',
       description: 'Show quota usage. Use relax, reset or release to change how this session waits',
-      argumentHint: '[relax 95 | reset | release]',
+      argumentHint: '[relax [5-hour|weekly] 95 | reset | release]',
       immediate: true,
     })
+    // Show the line at the bottom of the screen from the start, with what other sessions have used.
+    await loadShared($)
+    await showStatus($)
     return started
   })
 
   on('turn.step', async function* ($, e, next) {
     // Subagents are not asked: stopping one would not stop its parent.
     if ((await waitForQuota($, next.signal, e.agentId === undefined)) === 'stop') {
-      show($, usageText(readings, effectiveLimits(limits, override), await $.clock.now()))
+      await showStatus($)
       yield { kind: 'text', index: 0, text: STOPPED }
       return { turnId: e.turnId, index: e.index, answer: STOPPED, toolUses: [], stopReason: 'end_turn', usage: null }
     }
     const result = yield* next(e)
-    // Without a stopReason, no response arrived.
-    if (result.stopReason !== null) await record($)
-    show($, usageText(readings, effectiveLimits(limits, override), await $.clock.now()))
+    // Without a stopReason, no response arrived, but a refusal at the limit still brings usage.
+    await record($, result.stopReason !== null)
+    await showStatus($)
     return result
   }).catch(async function* ($, e, next) {
     if (!next.called) $.ui.toast('Could not check the quota, so this request was sent without waiting')
@@ -243,12 +277,14 @@ export const register: Register = (on, options) => {
   // Compaction calls the model too, but does not go through turn.step.
   on('session.compact', async ($, e, next) => {
     await waitForQuota($, next.signal, false)
+    await showStatus($)
     return next.signal.aborted ? { skip: 'Interrupted while waiting for the quota' } : next(e)
   }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'gate' }, async ($, e) => {
     const text = await runCommand($, e.args, e.origin.kind === 'composer')
     wakeAll()
+    await showStatus($)
     return { text }
   })
 }

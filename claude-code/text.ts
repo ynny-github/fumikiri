@@ -9,7 +9,13 @@ export const WAIT = 'Wait until it resets'
 export const STOP = 'Stop and return to the prompt'
 export const STOPPED = 'quota-gate stopped here without sending the request. To pick up where you left off, type "continue".'
 
-const nameOf = (kind: string): string => NAMES[kind] ?? kind
+export const nameOf = (kind: string): string => NAMES[kind] ?? kind
+
+/** The window a person named in a command: its name as shown on screen, or `5h` for the 5-hour one. */
+export function kindOf(word: string): string | undefined {
+  if (word === '5h') return 'five_hour'
+  return Object.keys(NAMES).find(kind => NAMES[kind] === word)
+}
 
 export function timeText(ms: number): string {
   const d = new Date(ms)

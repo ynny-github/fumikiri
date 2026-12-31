@@ -47,12 +47,12 @@ export function decide({ readings, limits, now, missingSince, recheckMs }: Input
   return { kind: 'pass', reason: 'under' }
 }
 
-/** Keeps the later reading for each window. */
+/** Keeps the later reading for each window. On a tie, the one from `b`, which is the one that just arrived. */
 export function newest(a: Readings, b: Readings): Readings {
   const merged: Readings = { ...a }
   for (const [name, r] of Object.entries(b)) {
     const other = merged[name]
-    if (other === undefined || r.at > other.at) merged[name] = r
+    if (other === undefined || r.at >= other.at) merged[name] = r
   }
   return merged
 }
