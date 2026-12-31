@@ -1,13 +1,12 @@
 // Text shown on screen.
 
-import type { Decision, Limits, Readings } from './core/decide.ts'
+import type { Decision, Limits, Readings, Waiting } from './core/decide.ts'
 
 const NAMES: Record<string, string> = { five_hour: '5-hour', seven_day: 'weekly' }
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-export const WAIT = 'Wait until it resets'
-export const STOP = 'Stop and return to the prompt'
-export const STOPPED = 'fumikiri stopped here without sending the request. To pick up where you left off, type "continue".'
+/** How a stopped request begins, whatever the reason. Other programs can look for this. */
+export const STOPPED = 'fumikiri stopped here without sending the request'
 
 export const nameOf = (kind: string): string => NAMES[kind] ?? kind
 
@@ -36,14 +35,23 @@ export function usageText(readings: Readings, limits: Limits, now: number): stri
 
 const overText = (over: string[]): string => `${over.map(nameOf).join(' and ')} usage has reached the threshold`
 
-export function waitText(decision: Decision): string {
-  if (decision.kind === 'pass') return ''
-  if (decision.reason === 'missing') return `Waiting: no usage data. Next check at ${timeText(decision.until)}`
-  return `Waiting: ${overText(decision.over)}. Resets at ${timeText(decision.until)}`
+/** Why a request is held, and when that ends. */
+function reasonText(decision: Waiting): string {
+  if (decision.reason === 'missing') return `no usage data. Next check at ${timeText(decision.until)}`
+  return `${overText(decision.over)}. Resets at ${timeText(decision.until)}`
 }
 
-export function askText(decision: Decision): string {
-  if (decision.kind === 'pass') return ''
-  if (decision.reason === 'missing') return `No usage data. Next check at ${timeText(decision.until)}. What do you want to do?`
-  return `Your ${overText(decision.over)}. Resets at ${timeText(decision.until)}. What do you want to do?`
+export function waitText(decision: Decision): string {
+  return decision.kind === 'pass' ? '' : `Waiting: ${reasonText(decision)}`
+}
+
+/** The answer of a request that was stopped instead of sent. A person at the prompt is told how to go on. */
+export function stoppedText(decision: Waiting, interactive: boolean): string {
+  const then = interactive ? 'To pick up where you left off, type "continue".' : 'Run it again after that.'
+  return `${STOPPED}: ${reasonText(decision)}. ${then}`
+}
+
+/** The one line shown for a compaction that was stopped instead of run. */
+export function skippedText(decision: Waiting): string {
+  return `fumikiri stopped compaction without sending the request: ${reasonText(decision)}`
 }

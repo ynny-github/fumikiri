@@ -38,16 +38,22 @@ The usage file for other programs moves to `~/.local/state/fumikiri/claude-code.
 
 Right before each model request, fumikiri checks the usage. If the 5-hour quota has reached 80% or the weekly quota has reached 90%, it holds the request. This applies to interactive sessions, `claude -p`, subagents and compaction (both `/compact` and automatic). It does not hold `/btw` or the naming of the session title: those requests do not go through the step it watches.
 
-In an interactive session, it asks what to do when a threshold is reached.
+What happens to a held request depends on the mode. Nothing is asked either way.
 
-- **Wait until it resets:** continues from the same place after the reset. Leaving the question unanswered or closing it with Esc also waits.
-- **Stop and return to the prompt:** stops without sending the request and gives the prompt back. If you ask for something again before the reset, it asks again.
+- **wait** (the default): waits until the quota resets, then continues from the same place. `claude -p` prints nothing while it waits: it looks paused until the quota resets.
+- **stop**: stops without sending the request, and does not resume by itself. The answer says why and when the quota resets. In an interactive session, type `continue` to pick up where you left off; before the reset, that stops again. A stopped subagent answers its parent with the same text, and the parent's next request is stopped too. Compaction is skipped with one line saying why, and the conversation stays as it is until the next request goes through. `claude -p` prints the answer and exits with code 0, the same as a finished request, so a script has to look at the output: it starts with `fumikiri stopped here without sending the request`, and with `--output-format json` that is the `result` field.
 
-`claude -p`, subagents and compaction wait without asking. `claude -p` prints nothing while it waits: it looks paused until the quota resets.
+You can set the mode in three places. The first that is set wins.
+
+1. `/fumikiri mode stop` or `/fumikiri mode wait`, typed in the session: for that session only. Typing `mode stop` while a request waits stops it at once.
+2. The environment variable `FUMIKIRI_MODE`, for one run: `FUMIKIRI_MODE=stop claude -p "..."`.
+3. The plugin section of `/config`, for every session.
+
+A value that is neither `wait` nor `stop` is ignored, and the next place is tried.
 
 While waiting, it checks whether the quota has reset every 10 seconds for the first 10 minutes, every 30 seconds for the rest of the first hour, and every 5 minutes after that. The wait ends at the reset time either way, and `/fumikiri` commands and Esc take effect at once. Esc stops the wait, but your next request is held again until the reset.
 
-Usage data comes with each response, and sessions of the same user on one machine share the latest reading. A new session starts from the reading that earlier sessions saved: if that is already at the threshold, its first request waits for the reset. Without a saved reading, the first request goes through and brings the data. A request that is refused because the quota ran out also brings usage data, so the next request waits for the reset. If a subscription login gets no usage data, requests are held and one is let through every 10 minutes to check again. Logins that do not use a subscription quota are never held: an API key set directly or through an `apiKeyHelper`, an Anthropic Console account (`claude auth login --console`), and Bedrock, Vertex and Foundry.
+Usage data comes with each response, and sessions of the same user on one machine share the latest reading. A new session starts from the reading that earlier sessions saved: if that is already at the threshold, its first request waits for the reset. Without a saved reading, the first request goes through and brings the data. A request that is refused because the quota ran out also brings usage data, so the next request waits for the reset. If a subscription login gets no usage data, requests are held and one is let through every 10 minutes to check again; in stop mode they are stopped instead, until that check is due. Logins that do not use a subscription quota are never held: an API key set directly or through an `apiKeyHelper`, an Anthropic Console account (`claude auth login --console`), and Bedrock, Vertex and Foundry.
 
 ## Commands
 
@@ -58,10 +64,11 @@ Usage data comes with each response, and sessions of the same user on one machin
 | `/fumikiri threshold 5h 95` | Sets only the 5-hour threshold of this session to 95% until it resets. `weekly` works the same, and `5-hour` is accepted too |
 | `/fumikiri reset` | Restores the normal thresholds |
 | `/fumikiri release` | Stops holding this session until the quota it is waiting for resets |
+| `/fumikiri mode stop` | Makes this session stop at the threshold instead of waiting. `mode wait` makes it wait again, and `mode` alone shows the mode in effect and where it comes from |
 
-`threshold`, `reset` and `release` work only when a person types them in that session. You can type them while it waits. If the question is on screen, choose "Wait until it resets" first. The last command wins: `threshold` after `release` holds the session again at the new threshold, and `release` after `threshold` lets it through. A command that names one window leaves the other as it was.
+`threshold`, `reset`, `release` and `mode` work only when a person types them in that session. You can type them while it waits. The last command wins: `threshold` after `release` holds the session again at the new threshold, and `release` after `threshold` lets it through. A command that names one window leaves the other as it was.
 
-You can change the thresholds and the recheck interval in the plugin section of `/config`.
+You can change the thresholds, the recheck interval and the mode in the plugin section of `/config`.
 
 ## Usage file for other programs
 
@@ -111,7 +118,7 @@ With a real login, check these in order.
    claude --plugin-dir claude-code -p "/fumikiri"
    ```
 
-2. It waits. Start `claude --plugin-dir claude-code`, type `/fumikiri threshold 1`, then ask for something. When the question appears, choose "Wait until it resets", then type `/fumikiri reset` to continue.
+2. It waits. Start `claude --plugin-dir claude-code`, type `/fumikiri threshold 1`, then ask for something. The line at the bottom says what it is waiting for. Type `/fumikiri mode stop` to stop the request, then `/fumikiri reset` and `continue` to go on.
 3. It continues by itself after a real 5-hour reset, including when the Mac sleeps in the meantime.
 
 ## Development

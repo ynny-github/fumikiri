@@ -1,6 +1,6 @@
 import type { On, SessionRateLimit, TurnStopReason } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
-import { STOP, STOPPED, WAIT } from '../text.ts'
+import { STOPPED } from '../text.ts'
 
 const T0 = Date.UTC(2027, 0, 1)
 /** Time until the window resets. Kept short because the waits really run. */
@@ -15,7 +15,7 @@ const limit = (kind: string, percentUsed: number, resetsAt: number): SessionRate
 type Platform = 'linux' | 'windows'
 
 /** Stands in for Claude Code. Sleeping advances the clock, and each response takes the next entry of replies. */
-function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai', platform: Platform = 'linux') {
+function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai', platform: Platform = 'linux', env: Record<string, string> = {}) {
   const clock = mock.clock(on, { now: T0 })
   const w = {
     clock,
@@ -37,7 +37,7 @@ function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai', 
     failUsage: false,
   }
   let current: SessionRateLimit[] = []
-  mock.env(on, platform === 'windows' ? { USERPROFILE: 'C:\\Users\\me', LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' } : { HOME: '/home/me' })
+  mock.env(on, { ...(platform === 'windows' ? { USERPROFILE: 'C:\\Users\\me', LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' } : { HOME: '/home/me' }), ...env })
   on('session.info', () => ({ value: { transcriptPath: '/t', platform } }))
   on('fs.write', (_$, e) => {
     w.files.set(e.path, e.text)
@@ -112,16 +112,22 @@ async function request($: unknown, extra: { agentId?: string } = {}): Promise<{ 
   }
 }
 
-/** Stands in for the person answering questions. Undefined means no answer. Returns the questions asked. */
-function person(on: On, answer: string | undefined): string[] {
-  const questions: string[] = []
-  on('tool.call', { tool: 'AskUserQuestion' }, async (_$, e) => {
+/** Collects the questions put to the person. fumikiri asks none anymore. */
+function questions(on: On): string[] {
+  const asked: string[] = []
+  on('tool.call', { tool: 'AskUserQuestion' }, (_$, e) => {
     const question = e.questions[0]!.question
-    questions.push(question)
-    if (answer === undefined) await new Promise(() => {})
-    return { result: { answers: { [question]: answer } } } as never
+    asked.push(question)
+    return { result: { answers: { [question]: '' } } } as never
   })
-  return questions
+  return asked
+}
+
+/** Starts the session as Claude Code does, at the prompt or in a `-p` run. */
+async function start($: unknown, on: On, isInteractive: boolean): Promise<void> {
+  on('session.start', (_$, e) => ({ cwd: e.cwd }))
+  on('command.register', (_$, e) => ({ value: { command: e.name } }))
+  await ($ as { session: { start: (e: unknown) => Promise<unknown> } }).session.start({ cwd: '/w', surface: isInteractive ? 'terminal' : null, isInteractive })
 }
 
 const command = (args: string, kind: 'composer' | 'sdk' | 'scheduled-trigger' | 'peer') => ({
@@ -133,14 +139,16 @@ const command = (args: string, kind: 'composer' | 'sdk' | 'scheduled-trigger' | 
 const typed = (args: string) => command(args, 'composer')
 
 describe('waiting', () => {
-  test('passes the first request, then waits until the reset at or above the threshold', async ($, on) => {
+  test('passes the first request, then waits until the reset at or above the threshold, without asking', async ($, on) => {
     const w = world(on, [[limit('five_hour', 92, T0 + SPAN)], [limit('five_hour', 3, T0 + 6 * SPAN)]])
+    const asked = questions(on)
     await request($)
     await request($)
     await request($)
     expect(w.sent[0]).toBe(0)
     expect(w.sent[1]! >= SPAN && w.sent[1]! < SPAN + 5000).toBe(true)
     expect(w.sent[2]).toBe(w.sent[1])
+    expect(asked).toEqual([])
   })
 
   test('waits again if usage is still over the threshold after the reset', async ($, on) => {
@@ -196,34 +204,11 @@ describe('waiting', () => {
     expect(w.toasts).toEqual([])
   })
 
-  test('returns without sending when stop is chosen, and asks again next time', async ($, on) => {
+  test('holds subagents too', async ($, on) => {
     const w = world(on, [[limit('five_hour', 92, T0 + SPAN)]])
-    const questions = person(on, STOP)
-    await request($)
-    expect((await request($)).answer).toBe(STOPPED)
-    expect((await request($)).answer).toBe(STOPPED)
-    expect(w.sent.length).toBe(1)
-    expect(questions.length).toBe(2)
-  })
-
-  for (const answer of [WAIT, 'decide later', undefined]) {
-    test(`continues after the reset when the answer is ${answer ?? 'missing'}`, async ($, on) => {
-      const w = world(on, [[limit('five_hour', 92, T0 + SPAN)]])
-      const questions = person(on, answer)
-      await request($)
-      await request($)
-      expect(w.sent[1]! >= SPAN).toBe(true)
-      expect(questions.length).toBe(1)
-    })
-  }
-
-  test('holds subagents without asking', async ($, on) => {
-    const w = world(on, [[limit('five_hour', 92, T0 + SPAN)]])
-    const questions = person(on, STOP)
     await request($)
     await request($, { agentId: 'a1' })
     expect(w.sent[1]! >= SPAN).toBe(true)
-    expect(questions.length).toBe(0)
   })
 
   test('takes thresholds from the settings', { options: { fiveHourLimit: 95 } }, async ($, on) => {
@@ -235,9 +220,7 @@ describe('waiting', () => {
 
   test('shows the line at the bottom of the screen from the start', async ($, on) => {
     const w = world(on, [[]])
-    on('session.start', (_$, e) => ({ cwd: e.cwd }))
-    on('command.register', (_$, e) => ({ value: { command: e.name } }))
-    await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+    await start($, on, true)
     expect(w.statuses.at(-1)).toBe('No usage data yet')
     w.store.set('readings.v1', { five_hour: { percentUsed: 42, resetsAt: T0 + SPAN, at: T0 - 1 } })
     await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
@@ -256,6 +239,131 @@ describe('waiting', () => {
     w.store.set('readings.v1', { five_hour: 'x', seven_day: { percentUsed: 99, resetsAt: T0 + SPAN, at: T0 + SPAN } })
     await request($)
     expect(w.sent).toEqual([0])
+  })
+})
+
+describe('stop mode', () => {
+  const over = [[limit('five_hour', 92, T0 + SPAN)], [limit('five_hour', 3, T0 + 6 * SPAN)]]
+  const stop = { options: { mode: 'stop' } }
+
+  test('stops without sending, says why, and stops again until the reset', stop, async ($, on) => {
+    const w = world(on, over)
+    const asked = questions(on)
+    await request($)
+    const { answer } = await request($)
+    expect(answer.startsWith(STOPPED)).toBe(true)
+    expect(answer).toMatch(/5-hour usage has reached the threshold\. Resets at Jan 1, \d\d:\d\d\. To pick up where you left off, type "continue"\.$/)
+    expect((await request($)).answer).toBe(answer)
+    expect(w.sent).toEqual([0])
+    expect(w.statuses.some(s => s.startsWith('Waiting'))).toBe(false)
+    await w.clock.advance(SPAN)
+    await request($)
+    expect(w.sent).toEqual([0, SPAN])
+    expect(asked).toEqual([])
+  })
+
+  test('tells a -p run to run again instead of typing continue', stop, async ($, on) => {
+    world(on, over)
+    await start($, on, false)
+    await request($)
+    const { answer } = await request($)
+    expect(answer.startsWith(STOPPED)).toBe(true)
+    expect(answer.endsWith('Run it again after that.')).toBe(true)
+    expect(answer.includes('continue')).toBe(false)
+  })
+
+  test('stops a subagent, and then its parent at the next request', stop, async ($, on) => {
+    const w = world(on, over)
+    await request($)
+    expect((await request($, { agentId: 'a1' })).answer.startsWith(STOPPED)).toBe(true)
+    expect((await request($)).answer.startsWith(STOPPED)).toBe(true)
+    expect(w.sent).toEqual([0])
+  })
+
+  test('skips compaction with one line saying why', stop, async ($, on) => {
+    const w = world(on, over)
+    const messages = [{ role: 'user' as const, text: 'x', toolUses: [] }]
+    let compacted = 0
+    on('session.compact', () => {
+      compacted++
+      return { messages }
+    })
+    await request($)
+    for (const trigger of ['auto', 'manual'] as const) {
+      const result = await $.session.compact({ trigger, messages })
+      expect(result.skip).toMatch(/^fumikiri stopped compaction without sending the request: 5-hour usage has reached the threshold\. Resets at Jan 1, \d\d:\d\d$/)
+    }
+    expect(compacted).toBe(0)
+    expect(w.clock.now()).toBe(T0)
+  })
+
+  test('stops without usage data too, until the next check', { options: { mode: 'stop', recheckMinutes: 5 } }, async ($, on) => {
+    const w = world(on, [[]])
+    await request($)
+    const { answer } = await request($)
+    expect(answer).toMatch(/^fumikiri stopped here without sending the request: no usage data\. Next check at Jan 1, \d\d:05\./)
+    await w.clock.advance(300_000)
+    await request($)
+    expect(w.sent).toEqual([0, 300_000])
+  })
+
+  test('FUMIKIRI_MODE overrides the settings', { options: { mode: 'wait' } }, async ($, on) => {
+    const w = world(on, over, 'claude.ai', 'linux', { FUMIKIRI_MODE: 'stop' })
+    await request($)
+    expect((await request($)).answer.startsWith(STOPPED)).toBe(true)
+    expect(w.sent).toEqual([0])
+  })
+
+  test('FUMIKIRI_MODE=wait waits although the settings say stop', stop, async ($, on) => {
+    const w = world(on, over, 'claude.ai', 'linux', { FUMIKIRI_MODE: 'WAIT' })
+    await request($)
+    await request($)
+    expect(w.sent[1]! >= SPAN).toBe(true)
+  })
+
+  test('a setting that is neither wait nor stop means wait', { options: { mode: 'maybe' } }, async ($, on) => {
+    const w = world(on, over, 'claude.ai', 'linux', { FUMIKIRI_MODE: 'later' })
+    await request($)
+    await request($)
+    expect(w.sent[1]! >= SPAN).toBe(true)
+  })
+
+  test('mode stop typed while waiting stops at once, and mode wait waits again', async ($, on) => {
+    const w = world(on, over)
+    await request($)
+    w.onSleep = async n => {
+      if (n === 3) await $.command.run(typed('mode stop'))
+    }
+    const { answer } = await request($)
+    expect(answer.startsWith(STOPPED)).toBe(true)
+    expect(w.sent).toEqual([0])
+    expect(w.clock.now() - T0 < 60_000).toBe(true)
+    w.onSleep = async () => {}
+    expect((await $.command.run(typed('mode wait'))).text).toMatch(/^This session now waits at the threshold\n5-hour 92%/)
+    await request($)
+    expect(w.sent[1]! >= SPAN).toBe(true)
+  })
+
+  test('mode stop typed in this session overrides FUMIKIRI_MODE', async ($, on) => {
+    const w = world(on, over, 'claude.ai', 'linux', { FUMIKIRI_MODE: 'wait' })
+    await request($)
+    await $.command.run(typed('mode stop'))
+    expect((await request($)).answer.startsWith(STOPPED)).toBe(true)
+    expect(w.sent).toEqual([0])
+  })
+
+  test('shows the mode, and only a person can change it', stop, async ($, on) => {
+    world(on, over, 'claude.ai', 'linux')
+    await request($)
+    const text = async (args: string, kind: 'composer' | 'sdk' = 'composer') => (await $.command.run(command(args, kind))).text ?? ''
+    expect(await text('mode', 'sdk')).toBe('At the threshold this session stops (from the settings)')
+    expect(await text('')).toMatch(/\nAt the threshold this session stops \(from the settings\)$/)
+    expect(await text('mode wait', 'sdk')).toMatch(/^Only a person/)
+    expect(await text('mode wait')).toMatch(/^This session now waits at the threshold\n5-hour 92%/)
+    expect(await text('mode')).toBe('At the threshold this session waits (set with /fumikiri mode)')
+    expect(await text('')).toMatch(/Resets at Jan 1, \d\d:\d\d$/)
+    expect(await text('mode later')).toMatch(/must be wait or stop/)
+    expect(await text('mode stop now')).toMatch(/^Usage:/)
   })
 })
 

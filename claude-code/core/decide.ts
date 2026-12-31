@@ -19,10 +19,10 @@ export type Input = {
   recheckMs: number
 }
 
-export type Decision =
-  | { kind: 'pass'; reason: 'under' | 'recheck' }
-  | { kind: 'wait'; reason: 'over'; until: number; over: string[] }
-  | { kind: 'wait'; reason: 'missing'; until: number }
+export type Decision = { kind: 'pass'; reason: 'under' | 'recheck' } | Waiting
+
+/** A decision to wait, and until when: for the reset of the windows that are over, or for the next check without usage data. */
+export type Waiting = { kind: 'wait'; reason: 'over'; until: number; over: string[] } | { kind: 'wait'; reason: 'missing'; until: number }
 
 export function decide({ readings, limits, now, missingSince, recheckMs }: Input): Decision {
   const live = Object.entries(readings).filter(([, r]) => r.resetsAt > now)

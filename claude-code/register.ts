@@ -1,10 +1,10 @@
 // Claude Code mod. Checks quota usage right before each model request and holds the request if needed.
 
 import type { EngineInterface, Register } from 'claude-code'
-import { decide, newest, type Decision, type Limits, type Reading, type Readings } from './core/decide.ts'
+import { decide, newest, type Decision, type Limits, type Reading, type Readings, type Waiting } from './core/decide.ts'
 import { effectiveLimits, noOverride, refresh, relax, release, type Override } from './core/override.ts'
 import { dueWrite, usageFile, type Written } from './core/usage-file.ts'
-import { STOP, STOPPED, WAIT, askText, kindOf, nameOf, usageText, waitText } from './text.ts'
+import { kindOf, nameOf, skippedText, stoppedText, usageText, waitText } from './text.ts'
 
 /**
  * Where sessions share readings. The version is in the key because sessions of different versions run side by
@@ -21,9 +21,20 @@ const STORE_KEY = 'readings.v1'
  */
 const pollMs = (waited: number): number => (waited < 600_000 ? 10_000 : waited < 3_600_000 ? 30_000 : 300_000)
 
+/** What to do at the threshold: wait for the reset, or stop without sending the request. */
+type Mode = 'wait' | 'stop'
+/** Where the mode in effect comes from, in the order they are tried. */
+type ModeSource = 'command' | 'environment' | 'settings'
+
 // Relaxed and released thresholds live in memory only. In a file, another agent could change them.
 let limits: Limits = { five_hour: 80, seven_day: 90 }
 let recheckMs = 10 * 60_000
+/** The mode from the settings, the one typed in this session, and the one from FUMIKIRI_MODE, read once. */
+let settingsMode: Mode = 'wait'
+let sessionMode: Mode | undefined
+let environmentMode: Promise<Mode | undefined> | undefined
+/** Whether a person is at the prompt. Not knowing reads as yes, which only changes how a stop is worded. */
+let interactive = true
 let readings: Readings = {}
 let missingSince: number | undefined
 let missingReleased = false
@@ -50,6 +61,21 @@ async function isWindows($: EngineInterface): Promise<boolean> {
     }
   })()
   return windows
+}
+
+/** 'wait' or 'stop', however it is spelled. Anything else is undefined, so the next source is tried. */
+function parseMode(value: unknown): Mode | undefined {
+  const word = String(value ?? '').trim().toLowerCase()
+  return word === 'wait' || word === 'stop' ? word : undefined
+}
+
+/** The mode in effect: a command typed in this session first, then the FUMIKIRI_MODE variable, then the settings. */
+async function currentMode($: EngineInterface): Promise<{ mode: Mode; source: ModeSource }> {
+  if (sessionMode !== undefined) return { mode: sessionMode, source: 'command' }
+  environmentMode ??= $.env.get('FUMIKIRI_MODE').then(parseMode, () => undefined)
+  const fromEnvironment = await environmentMode
+  if (fromEnvironment !== undefined) return { mode: fromEnvironment, source: 'environment' }
+  return { mode: settingsMode, source: 'settings' }
 }
 
 function decideNow(now: number): Decision {
@@ -223,20 +249,12 @@ async function showStatus($: EngineInterface): Promise<void> {
   show($, waiting || usageText(readings, effectiveLimits(limits, override), now))
 }
 
-/** Asks whether to wait or stop. Waits if nobody can answer or nothing is chosen. */
-async function askToStop($: EngineInterface, question: string): Promise<boolean> {
-  try {
-    return (await $.ui.ask(question, { header: 'Quota', options: [WAIT, STOP] })) === STOP
-  } catch {
-    return false
-  }
-}
-
-/** Waits until the quota resets. Returns 'stop' if a person chose not to wait. */
-async function waitForQuota($: EngineInterface, signal: AbortSignal, canAsk: boolean): Promise<'go' | 'stop'> {
+/**
+ * Waits until the quota resets, then returns undefined: go ahead. In stop mode, returns instead what the
+ * request would have waited for, so that the caller can stop. A `mode stop` typed during the wait stops it too.
+ */
+async function waitForQuota($: EngineInterface, signal: AbortSignal): Promise<Waiting | undefined> {
   const start = await $.clock.now()
-  let asked = false
-  let stop = false
   signal.addEventListener('abort', wakeAll, { once: true })
   for (;;) {
     await loadShared($)
@@ -245,39 +263,53 @@ async function waitForQuota($: EngineInterface, signal: AbortSignal, canAsk: boo
     if (decision.kind === 'pass') {
       // Push the next recheck back, so that other waiting requests do not follow this one through.
       if (decision.reason === 'recheck') missingSince = now
-      return 'go'
+      return undefined
     }
-    if (await isExempt($)) return 'go'
+    if (await isExempt($)) return undefined
+    if ((await currentMode($)).mode === 'stop') return decision
     show($, waitText(decision))
-    if (canAsk && !asked) {
-      asked = true
-      // Do not block on the answer. When the quota resets, continue even if the question is still open.
-      void askToStop($, askText(decision)).then(chosen => {
-        stop = chosen
-        if (chosen) wakeAll()
-      })
-    }
-    if (!stop) await sleep($, Math.max(100, Math.min(pollMs(now - start), decision.until - now)))
-    if (signal.aborted) return 'go'
-    if (stop) return 'stop'
+    await sleep($, Math.max(100, Math.min(pollMs(now - start), decision.until - now)))
+    if (signal.aborted) return undefined
   }
 }
 
-const USAGE = 'Usage: /fumikiri, /fumikiri threshold 95, /fumikiri threshold weekly 95, /fumikiri threshold 5h 95, /fumikiri reset, /fumikiri release'
+const SOURCES: Record<ModeSource, string> = {
+  command: 'set with /fumikiri mode',
+  environment: 'from FUMIKIRI_MODE',
+  settings: 'from the settings',
+}
+
+const modeText = ({ mode, source }: { mode: Mode; source: ModeSource }): string =>
+  `At the threshold this session ${mode === 'stop' ? 'stops' : 'waits'} (${SOURCES[source]})`
+
+const USAGE =
+  'Usage: /fumikiri, /fumikiri threshold 95, /fumikiri threshold weekly 95, /fumikiri threshold 5h 95, /fumikiri reset, /fumikiri release, /fumikiri mode stop, /fumikiri mode wait'
 
 async function runCommand($: EngineInterface, args: string, byPerson: boolean): Promise<string> {
   const [verb = '', ...rest] = args.trim().split(/\s+/)
   await loadShared($)
   const now = await $.clock.now()
   const decision = decideNow(now)
-  const status = (): string => {
-    const after = decideNow(now)
-    return [usageText(readings, effectiveLimits(limits, override), now), waitText(after)].filter(Boolean).join('\n')
+  // The usage, what is being waited for, and the mode when it is not the default.
+  const status = async (): Promise<string> => {
+    const mode = await currentMode($)
+    const lines = [usageText(readings, effectiveLimits(limits, override), now), waitText(decideNow(now)), mode.mode === 'stop' ? modeText(mode) : '']
+    return lines.filter(Boolean).join('\n')
   }
 
   if (verb === '') return status()
-  if (!['threshold', 'reset', 'release'].includes(verb) || (verb !== 'threshold' && rest.length > 0) || rest.length > 2) return USAGE
+  const takesArguments = verb === 'threshold' ? 2 : verb === 'mode' ? 1 : 0
+  if (!['threshold', 'reset', 'release', 'mode'].includes(verb) || rest.length > takesArguments) return USAGE
+  if (verb === 'mode' && rest.length === 0) return modeText(await currentMode($))
   if (!byPerson) return 'Only a person typing in this session can do that'
+
+  if (verb === 'mode') {
+    const mode = parseMode(rest[0])
+    if (mode === undefined) return 'The mode must be wait or stop. Example: /fumikiri mode stop'
+    sessionMode = mode
+    const changed = mode === 'stop' ? 'This session now stops at the threshold without waiting' : 'This session now waits at the threshold'
+    return `${changed}\n${await status()}`
+  }
 
   if (verb === 'threshold') {
     // `threshold 95` for every window, or `threshold weekly 95` for one.
@@ -289,20 +321,20 @@ async function runCommand($: EngineInterface, args: string, byPerson: boolean): 
     if (value === '' || !(percent >= 1 && percent <= 100)) return 'The threshold must be a number from 1 to 100. Example: /fumikiri threshold 95'
     override = relax(override, limits, readings, percent, now, kind === undefined ? Object.keys(limits) : [kind])
     const changed = kind === undefined ? 'Thresholds for this session are' : `The ${nameOf(kind)} threshold for this session is`
-    return `${changed} now ${percent}% until the window resets\n${status()}`
+    return `${changed} now ${percent}% until the window resets\n${await status()}`
   }
   if (verb === 'reset') {
     override = noOverride
     missingReleased = false
-    return `Thresholds are back to normal\n${status()}`
+    return `Thresholds are back to normal\n${await status()}`
   }
-  if (decision.kind === 'pass') return `Nothing is being held right now\n${status()}`
+  if (decision.kind === 'pass') return `Nothing is being held right now\n${await status()}`
   if (decision.reason === 'missing') {
     missingReleased = true
     return 'Requests will go through until usage data arrives'
   }
   override = release(override, readings, decision.over, now)
-  return `This session will not be held until the window resets\n${status()}`
+  return `This session will not be held until the window resets\n${await status()}`
 }
 
 /** Falls back to the default if the settings file was edited to something that is not a number. */
@@ -311,13 +343,15 @@ const positive = (value: unknown, fallback: number): number => (Number(value) > 
 export const register: Register = (on, options) => {
   limits = { five_hour: positive(options['fiveHourLimit'], 80), seven_day: positive(options['weeklyLimit'], 90) }
   recheckMs = positive(options['recheckMinutes'], 10) * 60_000
+  settingsMode = parseMode(options['mode']) ?? 'wait'
 
   on('session.start', async ($, e, next) => {
+    interactive = e.isInteractive
     const started = await next(e)
     await $.command.register({
       name: 'fumikiri',
-      description: 'Show quota usage. Use threshold, reset or release to change how this session waits',
-      argumentHint: '[threshold [5h|weekly] 95 | reset | release]',
+      description: 'Show quota usage. Use threshold, reset, release or mode to change what this session does at the threshold',
+      argumentHint: '[threshold [5h|weekly] 95 | reset | release | mode wait|stop]',
       immediate: true,
     })
     // Show the line at the bottom of the screen from the start, with what other sessions have used.
@@ -327,11 +361,13 @@ export const register: Register = (on, options) => {
   })
 
   on('turn.step', async function* ($, e, next) {
-    // Subagents are not asked: stopping one would not stop its parent.
-    if ((await waitForQuota($, next.signal, e.agentId === undefined)) === 'stop') {
+    // A stopped subagent answers its parent with this text, and the parent's next request is stopped the same way.
+    const stopped = await waitForQuota($, next.signal)
+    if (stopped !== undefined) {
       await showStatus($)
-      yield { kind: 'text', index: 0, text: STOPPED }
-      return { turnId: e.turnId, index: e.index, answer: STOPPED, toolUses: [], stopReason: 'end_turn', usage: null }
+      const text = stoppedText(stopped, interactive)
+      yield { kind: 'text', index: 0, text }
+      return { turnId: e.turnId, index: e.index, answer: text, toolUses: [], stopReason: 'end_turn', usage: null }
     }
     const result = yield* next(e)
     // Without a stopReason, no response arrived, but a refusal at the limit still brings usage.
@@ -343,10 +379,12 @@ export const register: Register = (on, options) => {
     return yield* next(e)
   })
 
-  // Compaction calls the model too, but does not go through turn.step.
+  // Compaction calls the model too, but does not go through turn.step. A skipped compaction leaves the
+  // conversation as it is, and the request that follows is held or stopped like any other.
   on('session.compact', async ($, e, next) => {
-    await waitForQuota($, next.signal, false)
+    const stopped = await waitForQuota($, next.signal)
     await showStatus($)
+    if (stopped !== undefined) return { skip: skippedText(stopped) }
     return next.signal.aborted ? { skip: 'Interrupted while waiting for the quota' } : next(e)
   }).catch(($, e, next) => next(e))
 
