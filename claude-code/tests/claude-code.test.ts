@@ -12,11 +12,15 @@ const limit = (kind: string, percentUsed: number, resetsAt: number): SessionRate
   resetsAt: new Date(resetsAt).toISOString(),
 })
 
+type Platform = 'linux' | 'windows'
+
 /** Stands in for Claude Code. Sleeping advances the clock, and each response takes the next entry of replies. */
-function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai') {
+function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai', platform: Platform = 'linux') {
   const clock = mock.clock(on, { now: T0 })
   const w = {
     clock,
+    /** The first word of every command run, in order. */
+    commands: [] as string[],
     store: new Map<string, unknown>(),
     files: new Map<string, string>(),
     fileWrites: 0,
@@ -33,7 +37,8 @@ function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai') 
     failUsage: false,
   }
   let current: SessionRateLimit[] = []
-  mock.env(on, { HOME: '/home/me' })
+  mock.env(on, platform === 'windows' ? { USERPROFILE: 'C:\\Users\\me', LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' } : { HOME: '/home/me' })
+  on('session.info', () => ({ value: { transcriptPath: '/t', platform } }))
   on('fs.write', (_$, e) => {
     w.files.set(e.path, e.text)
     w.fileWrites++
@@ -66,12 +71,26 @@ function world(on: On, replies: SessionRateLimit[][], authMethod = 'claude.ai') 
     value: { startedAt: T0, context: {} as never, rateLimits: current.filter(l => Date.parse(l.resetsAt ?? '') > clock.now()) },
   }))
   on('process.run', async (_$, e) => {
-    if (e.argv[0] === 'claude') {
-      return { value: { exitCode: 0, stdout: JSON.stringify({ authMethod, apiProvider: 'firstParty' }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    w.commands.push(e.argv[0]!)
+    const done = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+    const status = JSON.stringify({ authMethod, apiProvider: 'firstParty' })
+    // The commands as each system runs them: `sleep` and `claude` with their arguments, or on Windows
+    // PowerShell's Start-Sleep and `claude auth status` as one line for cmd.exe.
+    if (platform === 'windows') {
+      if (e.argv[0] === 'cmd.exe' && e.argv.slice(1, 4).join(' ') === '/d /s /c' && e.argv[4] === 'claude auth status') return done(status)
+      const [exe, ...flags] = e.argv
+      const ms = /^Start-Sleep -Milliseconds (\d+)$/.exec(flags.at(-1) ?? '')
+      if (exe !== 'powershell.exe' || !flags.includes('-NoProfile') || flags.at(-2) !== '-Command' || ms === null) {
+        return { value: { exitCode: 1, stdout: '', stderr: `not a Windows command: ${e.argv.join(' ')}`, isStdoutTruncated: false, isStderrTruncated: false } }
+      }
+      await w.onSleep(++w.sleeps)
+      await clock.advance(Number(ms[1]))
+      return done('')
     }
+    if (e.argv[0] === 'claude') return done(status)
     await w.onSleep(++w.sleeps)
     await clock.advance(Number(e.argv[1]) * 1000)
-    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return done('')
   })
   on('turn.step', async function* (_$, e) {
     w.sent.push(clock.now() - T0)
@@ -316,6 +335,55 @@ describe('no usage data', () => {
     w.store.set('readings.v1', { five_hour: { percentUsed: 99, resetsAt: T0 + SPAN, at: T0 - 1 } })
     await request($)
     expect(w.sent).toEqual([0])
+  })
+})
+
+describe('Windows', () => {
+  const over = [[limit('five_hour', 92, T0 + SPAN)], [limit('five_hour', 3, T0 + 6 * SPAN)]]
+
+  test('waits with PowerShell, and the wait still ends at the reset', async ($, on) => {
+    const w = world(on, over, 'claude.ai', 'windows')
+    await request($)
+    await request($)
+    expect(w.sent[1]! >= SPAN && w.sent[1]! < SPAN + 5000).toBe(true)
+    expect(w.sleeps > 0).toBe(true)
+    expect(w.commands.includes('sleep')).toBe(false)
+    expect(w.toasts).toEqual([])
+  })
+
+  test('a command typed while PowerShell waits takes effect at once', async ($, on) => {
+    const w = world(on, over, 'claude.ai', 'windows')
+    await request($)
+    w.onSleep = async n => {
+      if (n === 3) await $.command.run(typed('threshold 95'))
+    }
+    await request($)
+    expect(w.sent[1]! < 60_000).toBe(true)
+  })
+
+  test('reads the login through cmd.exe, so API key logins are not held', async ($, on) => {
+    const w = world(on, [[]], 'api_key', 'windows')
+    for (let i = 0; i < 3; i++) await request($)
+    expect(w.sent).toEqual([0, 0, 0])
+    expect(w.commands).toEqual(['cmd.exe'])
+  })
+
+  test('writes the usage file under the local application data folder', async ($, on) => {
+    const w = world(on, over, 'claude.ai', 'windows')
+    await request($)
+    // The engine running this test resolves paths as its own system does, where `C:\...` is not absolute.
+    const files = [...w.files.keys()]
+    expect(files.length).toBe(1)
+    expect(files[0]!.endsWith('C:\\Users\\me\\AppData\\Local\\fumikiri\\claude-code.json')).toBe(true)
+  })
+
+  test('uses sleep and the claude command everywhere else', async ($, on) => {
+    const w = world(on, over)
+    await request($)
+    await request($)
+    expect(w.commands[0]).toBe('claude')
+    expect(w.commands.includes('sleep')).toBe(true)
+    expect(w.commands.includes('powershell.exe')).toBe(false)
   })
 })
 

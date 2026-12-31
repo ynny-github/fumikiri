@@ -31,12 +31,25 @@ let override: Override = noOverride
 let exempt: boolean | undefined
 let shown = ''
 let written: Written | undefined
+/** Whether the engine runs on Windows, read once. Not knowing reads as no: every other system has `sleep`. */
+let windows: Promise<boolean> | undefined
 
 /** Wakes sleeping waits, so that /fumikiri commands and Esc take effect at once. */
 const sleepers = new Set<() => void>()
 
 function wakeAll(): void {
   for (const wake of sleepers) wake()
+}
+
+async function isWindows($: EngineInterface): Promise<boolean> {
+  windows ??= (async () => {
+    try {
+      return (await $.session.info()).platform === 'windows'
+    } catch {
+      return false
+    }
+  })()
+  return windows
 }
 
 function decideNow(now: number): Decision {
@@ -81,6 +94,16 @@ async function share($: EngineInterface): Promise<void> {
   }
 }
 
+/** Where other programs find the usage: the state folder on macOS and Linux, and local application data on Windows. */
+async function usagePath($: EngineInterface): Promise<string | undefined> {
+  if (await isWindows($)) {
+    const local = await $.env.get('LOCALAPPDATA')
+    return local ? `${local}\\fumikiri\\claude-code.json` : undefined
+  }
+  const home = await $.env.get('HOME')
+  return home ? `${home}/.local/state/fumikiri/claude-code.json` : undefined
+}
+
 /** Writes the file that other programs read. It is moved into place, so that they never see half of it. */
 async function publish($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
@@ -90,9 +113,8 @@ async function publish($: EngineInterface): Promise<void> {
   // Set before writing, so that parallel requests do not write the same thing, and a failure is not retried at once.
   written = due
   try {
-    const home = await $.env.get('HOME')
-    if (!home) return
-    const path = `${home}/.local/state/fumikiri/claude-code.json`
+    const path = await usagePath($)
+    if (path === undefined) return
     const part = `${path}.${crypto.randomUUID()}.tmp`
     try {
       await $.fs.write(part, `${JSON.stringify(file, null, 2)}\n`)
@@ -138,11 +160,19 @@ async function record($: EngineInterface, answered: boolean): Promise<void> {
  */
 const API_BILLED_METHODS = ['api_key', 'api_key_helper', 'console']
 
+/**
+ * Commands run without a shell. On Windows, Claude Code installed with npm is `claude.cmd`, which only cmd.exe
+ * can start; the native install is `claude.exe`, which cmd.exe starts as well.
+ */
+async function authStatusCommand($: EngineInterface): Promise<string[]> {
+  return (await isWindows($)) ? ['cmd.exe', '/d', '/s', '/c', 'claude auth status'] : ['claude', 'auth', 'status']
+}
+
 /** Whether this login does not use the subscription quota. True only when that is certain. */
 async function isExempt($: EngineInterface): Promise<boolean> {
   if (exempt !== undefined) return exempt
   try {
-    const { stdout } = await $.process.run(['claude', 'auth', 'status'], { timeoutMs: 10_000 })
+    const { stdout } = await $.process.run(await authStatusCommand($), { timeoutMs: 10_000 })
     const status = JSON.parse(stdout) as { authMethod?: string; apiProvider?: string }
     exempt =
       API_BILLED_METHODS.includes(status.authMethod ?? '') || (status.apiProvider !== undefined && status.apiProvider !== 'firstParty')
@@ -150,6 +180,14 @@ async function isExempt($: EngineInterface): Promise<boolean> {
     exempt = false
   }
   return exempt
+}
+
+/** A command that waits `ms`: `sleep`, or on Windows, which has none, PowerShell's Start-Sleep. */
+async function sleepCommand($: EngineInterface, ms: number): Promise<string[]> {
+  if (await isWindows($)) {
+    return ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', `Start-Sleep -Milliseconds ${Math.round(ms)}`]
+  }
+  return ['sleep', (ms / 1000).toFixed(2)]
 }
 
 /** Time spent in an external command does not count toward the mod's own time. wakeAll ends it early. */
@@ -160,7 +198,7 @@ async function sleep($: EngineInterface, ms: number): Promise<void> {
     wake = () => resolve('woken')
   })
   sleepers.add(wake)
-  const slept = $.process.run(['sleep', (ms / 1000).toFixed(2)], { timeoutMs: ms + 5000 }).then(
+  const slept = $.process.run(await sleepCommand($, ms), { timeoutMs: ms + 5000 }).then(
     () => 'slept' as const,
     () => 'failed' as const,
   )
