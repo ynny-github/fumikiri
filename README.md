@@ -55,7 +55,7 @@ Usage data comes with each response, and sessions of the same user on one machin
 | --- | --- |
 | `/fumikiri` | Shows the usage and why the session is waiting |
 | `/fumikiri threshold 95` | Sets both thresholds of this session to 95% until each quota resets |
-| `/fumikiri threshold weekly 95` | Sets only the weekly threshold of this session to 95% until it resets. `5-hour` (or `5h`) works the same |
+| `/fumikiri threshold 5h 95` | Sets only the 5-hour threshold of this session to 95% until it resets. `weekly` works the same, and `5-hour` is accepted too |
 | `/fumikiri reset` | Restores the normal thresholds |
 | `/fumikiri release` | Stops holding this session until the quota it is waiting for resets |
 

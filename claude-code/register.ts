@@ -225,7 +225,7 @@ async function waitForQuota($: EngineInterface, signal: AbortSignal, canAsk: boo
   }
 }
 
-const USAGE = 'Usage: /fumikiri, /fumikiri threshold 95, /fumikiri threshold weekly 95, /fumikiri threshold 5-hour 95, /fumikiri reset, /fumikiri release'
+const USAGE = 'Usage: /fumikiri, /fumikiri threshold 95, /fumikiri threshold weekly 95, /fumikiri threshold 5h 95, /fumikiri reset, /fumikiri release'
 
 async function runCommand($: EngineInterface, args: string, byPerson: boolean): Promise<string> {
   const [verb = '', ...rest] = args.trim().split(/\s+/)
@@ -279,7 +279,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'fumikiri',
       description: 'Show quota usage. Use threshold, reset or release to change how this session waits',
-      argumentHint: '[threshold [5-hour|weekly] 95 | reset | release]',
+      argumentHint: '[threshold [5h|weekly] 95 | reset | release]',
       immediate: true,
     })
     // Show the line at the bottom of the screen from the start, with what other sessions have used.

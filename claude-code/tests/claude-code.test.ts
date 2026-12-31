@@ -410,6 +410,9 @@ describe('/fumikiri', () => {
     expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 95%)')
     await request($)
     expect(w.sent).toEqual([0, 0])
+    // The name shown on screen works too.
+    await $.command.run(typed('threshold 5-hour 93'))
+    expect(w.statuses.at(-1)).toBe('5-hour 92% (threshold 93%)')
   })
 
   test('restores the thresholds on reset', async ($, on) => {

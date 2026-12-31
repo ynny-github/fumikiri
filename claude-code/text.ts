@@ -11,7 +11,7 @@ export const STOPPED = 'fumikiri stopped here without sending the request. To pi
 
 export const nameOf = (kind: string): string => NAMES[kind] ?? kind
 
-/** The window a person named in a command: its name as shown on screen, or `5h` for the 5-hour one. */
+/** The window a person named in a command: `5h` or `weekly`, or the name shown on screen (`5-hour`). */
 export function kindOf(word: string): string | undefined {
   if (word === '5h') return 'five_hour'
   return Object.keys(NAMES).find(kind => NAMES[kind] === word)
