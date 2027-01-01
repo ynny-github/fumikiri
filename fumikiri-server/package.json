@@ -6,6 +6,6 @@
   "engines": { "node": ">=22.18" },
   "scripts": {
     "start": "node main.ts",
-    "test": "node --test tests/contract.test.ts tests/server.test.ts"
+    "test": "node --test tests/contract.test.ts tests/server.test.ts tests/mcp.test.ts"
   }
 }

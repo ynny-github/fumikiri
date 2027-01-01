@@ -11,7 +11,7 @@ Claude Code is the first supported tool. The decision logic is separate from the
 - `claude-code/`: the plugin for Claude Code. Everything that Claude Code loads is in this folder.
 - `claude-code/core/`: decides whether to pass or wait, from the usage, the threshold and the reset time. It does not depend on Claude Code.
 - `schema/`: the format of the usage file that other programs read, and the contract for a server that shares it between machines
-- `fumikiri-server/`: a reference implementation of that server. It is not part of the plugin.
+- `fumikiri-server/`: a reference implementation of that server. It is not part of the plugin. It can also [show the usage to MCP clients](fumikiri-server/README.md#reading-the-usage-over-mcp), such as Claude.
 
 ## Installation
 
