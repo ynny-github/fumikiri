@@ -1,6 +1,7 @@
 // Text shown on screen.
 
 import type { Decision, Limits, Readings, Waiting } from './core/decide.ts'
+import type { RemoteState } from './remote.ts'
 
 const NAMES: Record<string, string> = { five_hour: '5-hour', seven_day: 'weekly' }
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -54,4 +55,11 @@ export function stoppedText(decision: Waiting, interactive: boolean): string {
 /** The one line shown for a compaction that was stopped instead of run. */
 export function skippedText(decision: Waiting): string {
   return `fumikiri stopped compaction without sending the request: ${reasonText(decision)}`
+}
+
+/** How sharing with other machines is going. Empty when it is off. */
+export function remoteText(state: RemoteState | undefined): string {
+  if (state === undefined) return ''
+  if (state.problem !== undefined) return `Not sharing with other machines: ${state.problem}`
+  return `Sharing with other machines, last at ${timeText(state.at)}`
 }

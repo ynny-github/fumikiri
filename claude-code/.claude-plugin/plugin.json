@@ -1,6 +1,6 @@
 {
   "name": "fumikiri",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "license": "MIT",
   "author": {
     "name": "Yuya Nagai",
@@ -38,6 +38,17 @@
       "title": "At the threshold",
       "description": "wait: hold the request until the quota resets, then continue. stop: stop without sending the request, and go on only when asked again.",
       "default": "wait"
+    },
+    "remoteUrl": {
+      "type": "string",
+      "title": "URL for sharing usage between machines",
+      "description": "Optional. The URL on a server that stores the usage of this account. Use the same URL on every machine. Empty: off."
+    },
+    "remoteKey": {
+      "type": "string",
+      "title": "Key for that URL",
+      "description": "Optional. Sent to that URL as a Bearer key.",
+      "sensitive": true
     }
   }
 }

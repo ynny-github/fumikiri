@@ -4,7 +4,8 @@ import type { EngineInterface, Register } from 'claude-code'
 import { decide, newest, type Decision, type Limits, type Reading, type Readings, type Waiting } from './core/decide.ts'
 import { effectiveLimits, noOverride, refresh, relax, release, type Override } from './core/override.ts'
 import { dueWrite, usageFile, type Written } from './core/usage-file.ts'
-import { kindOf, nameOf, skippedText, stoppedText, usageText, waitText } from './text.ts'
+import { createRemote, type Remote, type RemoteIo } from './remote.ts'
+import { kindOf, nameOf, remoteText, skippedText, stoppedText, usageText, waitText } from './text.ts'
 
 /**
  * Where sessions share readings. The version is in the key because sessions of different versions run side by
@@ -42,6 +43,8 @@ let override: Override = noOverride
 let exempt: boolean | undefined
 let shown = ''
 let written: Written | undefined
+/** Other machines, through a server. Off until a URL is set. */
+let remote: Remote = createRemote({ url: undefined, key: undefined })
 /** Whether the engine runs on Windows, read once. Not knowing reads as no: every other system has `sleep`. */
 let windows: Promise<boolean> | undefined
 
@@ -120,6 +123,30 @@ async function share($: EngineInterface): Promise<void> {
   }
 }
 
+const remoteIo = ($: EngineInterface): RemoteIo => ({
+  now: () => $.clock.now(),
+  // Spelled out, because Claude Code lists the variables a mod reads by their literal names.
+  url: () => $.env.get('FUMIKIRI_REMOTE_URL'),
+  key: () => $.env.get('FUMIKIRI_REMOTE_KEY'),
+  fetch: (url, init) => $.http.fetch(url, init),
+})
+
+/**
+ * Loads readings that reached other machines, and passes them on to the other sessions on this one. Of two at
+ * the same time, this session's own stays. An interrupted request does not wait for the server.
+ */
+async function loadRemote($: EngineInterface, signal?: AbortSignal): Promise<void> {
+  const loaded = (async () => {
+    const merged = newest(await remote.read(remoteIo($)), readings)
+    if (Object.entries(merged).every(([kind, r]) => r.at === readings[kind]?.at)) return
+    readings = merged
+    await share($)
+  })()
+  if (signal === undefined) return loaded
+  if (signal.aborted) return
+  await Promise.race([loaded, new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))])
+}
+
 /** Where other programs find the usage: the state folder on macOS and Linux, and local application data on Windows. */
 async function usagePath($: EngineInterface): Promise<string | undefined> {
   if (await isWindows($)) {
@@ -178,6 +205,14 @@ async function record($: EngineInterface, answered: boolean): Promise<void> {
   readings = newest(readings, got)
   await share($)
   await publish($)
+  // The response does not wait for the server, but the exit of `claude -p` does. Older versions of Claude Code
+  // cannot hold the exit, so there the response waits, or `claude -p` would end before the usage is sent.
+  const sharing = remote.write(remoteIo($), readings)
+  try {
+    $.session.waitUntil(sharing, { label: 'fumikiri: share usage' })
+  } catch {
+    await sharing
+  }
 }
 
 /**
@@ -258,6 +293,8 @@ async function waitForQuota($: EngineInterface, signal: AbortSignal): Promise<Wa
   signal.addEventListener('abort', wakeAll, { once: true })
   for (;;) {
     await loadShared($)
+    if (!remote.hasRead() && (await remote.isDue(remoteIo($)))) await loadRemote($, signal)
+    if (signal.aborted) return undefined
     const now = await $.clock.now()
     const decision = decideNow(now)
     if (decision.kind === 'pass') {
@@ -266,6 +303,11 @@ async function waitForQuota($: EngineInterface, signal: AbortSignal): Promise<Wa
       return undefined
     }
     if (await isExempt($)) return undefined
+    // Before waiting any longer, or stopping, see whether another machine knows better.
+    if (await remote.isDue(remoteIo($))) {
+      await loadRemote($, signal)
+      continue
+    }
     if ((await currentMode($)).mode === 'stop') return decision
     show($, waitText(decision))
     await sleep($, Math.max(100, Math.min(pollMs(now - start), decision.until - now)))
@@ -288,12 +330,13 @@ const USAGE =
 async function runCommand($: EngineInterface, args: string, byPerson: boolean): Promise<string> {
   const [verb = '', ...rest] = args.trim().split(/\s+/)
   await loadShared($)
+  if (!remote.hasRead() && (await remote.isDue(remoteIo($)))) await loadRemote($)
   const now = await $.clock.now()
   const decision = decideNow(now)
-  // The usage, what is being waited for, and the mode when it is not the default.
+  // The usage, what is being waited for, the mode when it is not the default, and the server when one is set.
   const status = async (): Promise<string> => {
     const mode = await currentMode($)
-    const lines = [usageText(readings, effectiveLimits(limits, override), now), waitText(decideNow(now)), mode.mode === 'stop' ? modeText(mode) : '']
+    const lines = [usageText(readings, effectiveLimits(limits, override), now), waitText(decideNow(now)), mode.mode === 'stop' ? modeText(mode) : '', remoteText(remote.state())]
     return lines.filter(Boolean).join('\n')
   }
 
@@ -344,6 +387,7 @@ export const register: Register = (on, options) => {
   limits = { five_hour: positive(options['fiveHourLimit'], 80), seven_day: positive(options['weeklyLimit'], 90) }
   recheckMs = positive(options['recheckMinutes'], 10) * 60_000
   settingsMode = parseMode(options['mode']) ?? 'wait'
+  remote = createRemote({ url: options['remoteUrl'], key: options['remoteKey'] })
 
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
